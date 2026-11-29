@@ -9,6 +9,8 @@
 import time
 import os
 import sys
+import subprocess
+import tokenize
 import json
 import psutil
 import importlib
@@ -218,7 +220,6 @@ def _stage_plugin_package(stem, ext, fdata):
                 if not os.path.isdir(pkg_stage):
                     raise ValueError(
                         "zip has no {} directory".format(stem))
-                _normalize_package_exports(pkg_stage, stem)
         else:
             raise ValueError(
                 "unsupported plugin file type: {}".format(ext))
@@ -226,6 +227,45 @@ def _stage_plugin_package(stem, ext, fdata):
     except Exception:
         shutil.rmtree(staging, ignore_errors=True)
         raise
+
+
+class PluginDependencyError(RuntimeError):
+    """创建服务时无法解析或安装插件依赖。"""
+
+
+def _install_plugin_dependencies(pkg_stage):
+    # pipx 1.7.1 的 PEP 723 解析器支持本项目的 Python 3.8 运行环境。
+    from pipx.commands.run import _get_requirements_from_script
+
+    requirements = {}
+    for directory, dirs, files in os.walk(pkg_stage):
+        dirs.sort()
+        for name in sorted(files):
+            if not name.endswith(".py"):
+                continue
+            path = os.path.join(directory, name)
+            try:
+                with tokenize.open(path) as source:
+                    for requirement in _get_requirements_from_script(source.read()) or ():
+                        requirements[requirement] = None
+            except Exception as e:
+                module = os.path.relpath(path, pkg_stage)
+                raise PluginDependencyError(f"Invalid PEP 723 metadata in {module}: {e}") from e
+
+    if requirements:
+        try:
+            subprocess.run(
+                [sys.executable, "-m", "pip", "install", "--no-input", "--", *requirements],
+                capture_output=True, text=True, errors="replace", check=True,
+                timeout=300)
+        except subprocess.CalledProcessError as e:
+            detail = (e.stderr or e.stdout or "").strip()
+            raise PluginDependencyError(
+                f"pip failed with exit code {e.returncode}: {detail[-2000:]}") from e
+        except subprocess.TimeoutExpired as e:
+            raise PluginDependencyError("pip installation timed out after 300 seconds") from e
+        except OSError as e:
+            raise PluginDependencyError(f"Could not run pip: {e}") from e
 
 
 def _plugin_class_available(stem):
@@ -1444,8 +1484,13 @@ class Spawner(XSpawner): # NOQA
                 self.eLog("Error: duplicated port {}".format(child_port))
                 return False
 
-        if not await self._install_plugin(
-                fdata, fname, fargs, validate=True):
+        try:
+            installed = await self._install_plugin(
+                fdata, fname, fargs, validate=True, install_dependencies=True)
+        except PluginDependencyError as e:
+            self.eLog(f"Could not install dependencies for {plugin_id}: {e}")
+            return False
+        if not installed:
             self.eLog("Error: failed to upload plugin {}".format(plugin_id))
             return False
 
@@ -1575,7 +1620,8 @@ class Spawner(XSpawner): # NOQA
 
     async def _install_plugin(self, fdata: bytes, fname: str, fargs: dict,
                               validate: bool = False,
-                              expected_class: str = None):
+                              expected_class: str = None,
+                              install_dependencies: bool = False):
         self.iLog("{}::_install_plugin BEG {} {} {}".format(self.__class__.__name__, len(fdata), fname, fargs))
         fname = os.path.basename(fname)          # ← 入口统一 sanitize
         stem, ext = os.path.splitext(fname)
@@ -1606,7 +1652,9 @@ class Spawner(XSpawner): # NOQA
             self.eLog(f"refuse plugin {fname!r}: {e}")
             return False
 
+        staged = os.path.join(staging, stem)
         backup_dir = None
+        replacing = False
 
         def _restore_backup():
             if os.path.isdir(pkgdir):
@@ -1622,6 +1670,13 @@ class Spawner(XSpawner): # NOQA
                     shutil.move(old_mod, modfile)
 
         try:
+            if install_dependencies:
+                loop = tornado.ioloop.IOLoop.current()
+                await loop.run_in_executor(None, _install_plugin_dependencies, staged)
+            if ext == ".zip":
+                _normalize_package_exports(staged, stem)
+
+            replacing = True
             if validate:
                 # 升级/创建带校验时先备份旧版本；新包没有 Spawner 类则回滚。
                 backup_dir = tempfile.mkdtemp(
@@ -1641,7 +1696,6 @@ class Spawner(XSpawner): # NOQA
                 os.remove(modfile)
             os.makedirs(pkgdir)
 
-            staged = os.path.join(staging, stem)
             for entry in os.listdir(staged):
                 shutil.move(os.path.join(staged, entry),
                             os.path.join(pkgdir, entry))
@@ -1660,13 +1714,16 @@ class Spawner(XSpawner): # NOQA
                         "plugin {} rejected: {}; old version restored".format(
                             stem, reason))
                     return False
+        except PluginDependencyError:
+            raise
         except Exception as e:
-            try:
-                _restore_backup()
-            except Exception:
-                self.eLog(
-                    "restore plugin {} failed: {}".format(
-                        stem, traceback.format_exc()))
+            if replacing:
+                try:
+                    _restore_backup()
+                except Exception:
+                    self.eLog(
+                        "restore plugin {} failed: {}".format(
+                            stem, traceback.format_exc()))
             self.eLog(
                 "install plugin package {} failed: {}: {}".format(
                     pkgdir, type(e).__name__, e))

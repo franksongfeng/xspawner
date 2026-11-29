@@ -325,6 +325,17 @@ class DeployChildValidationTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(rt)
         self.srv.delValue.assert_awaited_once_with("child")
 
+    async def test_dependency_failure_prevents_registration_and_start(self):
+        self.srv._install_plugin.side_effect = xs.PluginDependencyError("pip failed")
+        self.srv._start_child = mock.AsyncMock()
+        data = {"id": "child", "port": "9000"}
+        rt = await self.srv._deploy_child(None, b"x=1", "ok.py", data)
+        self.assertFalse(rt)
+        self.srv._install_plugin.assert_awaited_once_with(
+            b"x=1", "ok.py", data, validate=True, install_dependencies=True)
+        self.srv.addValue.assert_not_called()
+        self.srv._start_child.assert_not_called()
+
     async def test_cleanup_when_start_returns_false(self):
         self.srv._start_child = mock.AsyncMock(return_value=False)
         rt = await self.srv._deploy_child(

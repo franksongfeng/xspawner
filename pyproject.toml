@@ -28,7 +28,8 @@ dependencies = [
     "tortoise-orm>=0.23.0; python_version >= '3.9'",
     "aiomysql>=0.2.0",
     "asyncpg>=0.30.0,<0.31; python_version < '3.9'",
-    "asyncpg>=0.30.0; python_version >= '3.9'"
+    "asyncpg>=0.30.0; python_version >= '3.9'",
+    "pipx==1.7.1"
 ]
 
 [project.optional-dependencies]

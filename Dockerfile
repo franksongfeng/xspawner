@@ -79,6 +79,7 @@ RUN if [ -n "${APT_MIRROR}" ]; then \
         libcurl4 \
         procps \
         python3 \
+        python3-distutils \
         sqlite3 \
         systemd \
         systemd-sysv \

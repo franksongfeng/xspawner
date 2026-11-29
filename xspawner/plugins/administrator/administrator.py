@@ -30,7 +30,7 @@ import tornado.ioloop
 
 from xspawner.service import (
     get_service_status_text_async, close_service)
-from xspawner.xspawner import Spawner, UiHandler #NOQA
+from xspawner.xspawner import PluginDependencyError, Spawner, UiHandler #NOQA
 from xspawner.orm import is_config_data #NOQA
 from xspawner.log import LEVELS #NOQA
 from xspawner.misc import trim_code, filter_logs, delete_file, get_similar_cls, is_port_used # NOQA
@@ -367,7 +367,11 @@ class Administrator(Spawner): # NOQA
         target_fname = "{}{}".format(stem, fext)
         try:
             uploaded = await self._install_plugin(
-                fdata, target_fname, {}, validate=True)
+                fdata, target_fname, {}, validate=True, install_dependencies=True)
+        except PluginDependencyError as e:
+            self.eLog(f"Could not install dependencies for {target_fname}: {e}")
+            put_error(f"安装插件依赖失败：{e}")
+            return
         except Exception as e:
             self.eLog("upload plugin {} failed: {}: {}".format(
                 target_fname, type(e).__name__, e))

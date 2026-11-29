@@ -7,6 +7,7 @@
 import io
 import os
 import shutil
+import subprocess
 import tempfile
 import unittest
 import zipfile
@@ -107,6 +108,59 @@ class UploadPackageTests(unittest.IsolatedAsyncioTestCase):
         with open(os.path.join(self.tmp, "demo", "__init__.py")) as f:
             init = f.read()
         self.assertIn("from .impl import Demo", init)
+
+    async def test_create_installs_metadata_before_importing_plugin(self):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("demo/__init__.py",
+                       '# /// script\n# dependencies = ["requests>=2"]\n# ///\n')
+            z.writestr("demo/impl.py",
+                       '# /// script\n# dependencies = ["click[extra]>=8", "requests>=2"]\n# ///\n'
+                       'class Demo(Spawner):\n    pass\n')
+
+        with mock.patch.object(xs.subprocess, "run") as pip:
+            def find_class(stem):
+                pip.assert_called_once()
+                return type("Demo", (), {})
+
+            with mock.patch.object(xs, "_plugin_class_available", side_effect=find_class):
+                ok = await self.srv._install_plugin(
+                    buf.getvalue(), "demo.zip", {}, validate=True, install_dependencies=True)
+
+        self.assertTrue(ok)
+        self.assertEqual(pip.call_args.args[0], [
+            xs.sys.executable, "-m", "pip", "install", "--no-input", "--",
+            "requests>=2", "click[extra]>=8",
+        ])
+
+    async def test_pip_failure_preserves_existing_plugin(self):
+        pkg = os.path.join(self.tmp, "demo")
+        os.makedirs(pkg)
+        init = os.path.join(pkg, "__init__.py")
+        with open(init, "wb") as source:
+            source.write(b"# old plugin\n")
+
+        uploaded = b'# /// script\n# dependencies = ["does-not-exist"]\n# ///\n'
+        failure = subprocess.CalledProcessError(1, ["pip"], stderr="No matching distribution")
+        with mock.patch.object(xs.subprocess, "run", side_effect=failure), \
+                mock.patch.object(xs, "_plugin_class_available") as find_class:
+            with self.assertRaisesRegex(xs.PluginDependencyError, "No matching distribution"):
+                await self.srv._install_plugin(
+                    uploaded, "demo.py", {}, validate=True, install_dependencies=True)
+
+        find_class.assert_not_called()
+        with open(init, "rb") as source:
+            self.assertEqual(source.read(), b"# old plugin\n")
+        self.assertEqual(os.listdir(self.tmp), ["demo"])
+
+    async def test_invalid_metadata_stops_creation_before_pip(self):
+        uploaded = b'# /// script\n# dependencies = ["package=>1"]\n# ///\n'
+        with mock.patch.object(xs.subprocess, "run") as pip:
+            with self.assertRaisesRegex(xs.PluginDependencyError, "__init__.py"):
+                await self.srv._install_plugin(
+                    uploaded, "demo.py", {}, validate=True, install_dependencies=True)
+        pip.assert_not_called()
+        self.assertEqual(os.listdir(self.tmp), [])
 
     async def test_expected_class_mismatch_restores_old(self):
         pkg = os.path.join(self.tmp, "demo")
