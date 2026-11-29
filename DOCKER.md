@@ -41,7 +41,7 @@
 | `deploy/Caddyfile` | Caddy 主配置，导入 `deploy/caddy-sites/*.caddy` |
 | `deploy/caddy-sites/*.caddy` | 每个集群的站点块 |
 
-> 本项目只支持容器部署，不提供裸机/systemd 脚本，也不提供根目录兼容 shim。运维统一使用 `deploy/*.sh` 和 `docker` 命令。
+从宿主机使用 `deploy/*.sh` 和 `docker` 命令管理集群。容器内由 systemd 通过 `python -m xspawner` 启动服务进程，`xspawner/service.py` 提供生成单元和管理服务的内部函数。
 
 ## 3. 快速开始（单集群）
 

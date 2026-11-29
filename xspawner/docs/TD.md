@@ -77,12 +77,12 @@ flowchart TD
 
 ### 启停管理
 
-#### 命令行
+#### 容器内的服务进程入口
 
-直接命令行启动形式
+根 administrator 的启动脚本和各子服务的 systemd 单元都调用 `python -m xspawner`。下列命令展示容器内根服务的启动形式：
 
 ```bash
-sudo /usr/bin/python3 -u -m xspawner --id admin --plugin administrator --host example.com --port 8000 --access 0.0.0.0 --log --severity debug --ssl --certfile /etc/ssl/certs/example.com.crt --keyfile /etc/ssl/private/example.com.key
+/opt/venv/bin/python -u -m xspawner --id admin --plugin administrator --host localhost --port 8000 --access 0.0.0.0 --log --severity info
 ```
 
 #### 服务管理
@@ -99,7 +99,7 @@ sudo /usr/bin/python3 -u -m xspawner --id admin --plugin administrator --host ex
 | 查看容器内 unit | `docker exec -it xspawner-<cluster>-admin systemctl status <id>` |
 | 新增 / 移除 Caddy 站点 | 编辑 `deploy/caddy-sites/<cluster>.caddy` 后执行 `./deploy/sync-caddy.sh` |
 
-完整的容器模型、卷、备份与运维说明见 `DOCKER.md`。
+完整的容器模型、卷、备份与运维说明见 [容器部署指南](../../DOCKER.md)。
 
 ##### 参数
 

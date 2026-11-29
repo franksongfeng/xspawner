@@ -32,10 +32,10 @@ XSpawner 适合以下场景：
 
 XSpawner 的项目结构清晰，采用模块化设计：
 
-- **核心模块**（`spawner.py`、`xspawner.py`、`service.py`、`orm.py`、`constants.py`）位于主包根目录。
+- **核心模块**（`xspawner.py`、`service.py`、`orm.py`、`constants.py`）位于主包根目录。
 - **插件系统**（`plugins/`）支持 从`Spawner`自定义派生插件类。`administrator`等插件可独立包含测试和静态资源。
 - **示例代码**（`demo/`）覆盖多种使用场景，便于快速上手。
-- **部署脚本**（`deploy/*.sh`）负责容器化集群的构建、镜像推送/拉取、部署、备份和删除；本项目只支持容器部署，不提供裸机/systemd 脚本。
+- **部署脚本**（`deploy/*.sh`）负责容器集群的构建、镜像推送与拉取、部署、备份和删除。操作方式见 [容器部署指南](DOCKER.md)。
 
 插件的 `static/` 子目录会通过 `GET /static/<path>` 直接暴露（例如 `plugins/foo/static/logo.png` → `/static/logo.png`）；经 Caddy 部署时对外地址是 `/services/<id>/static/<path>`，页面里请使用相对路径（如 `static/logo.png`）。该目录公开可读，不要放密钥等敏感文件。
 
@@ -48,13 +48,12 @@ XSpawner 的项目结构清晰，采用模块化设计：
 | `plugins/`       | 目录 | 插件目录，包含核心插件实现  |
 | `static/`        | 目录 | 静态文件目录               |
 | `__init__.py`    | 文件 | 包初始化文件               |
-| `__main__.py`    | 文件 | 程序入口文件               |
+| `__main__.py`    | 文件 | `python -m xspawner` 的服务进程入口 |
 | `__version__.py` | 文件 | 版本信息文件               |
 | `constants.py`   | 文件 | 公共常量定义文件           |
 | `orm.py`         | 文件 | SQL应用接口和对象关系映射文件 |
-| `service.py`     | 文件 | 服务管理核心模块           |
-| `xspawner.py`    | 文件 | 异步Web请求的处理          |
-| `spawner.py`     | 文件 | 应用编程接口和插件基类      |
+| `service.py`     | 文件 | 生成 systemd 单元并管理服务和 socket 的内部模块 |
+| `xspawner.py`    | 文件 | Web 请求处理、应用编程接口和插件基类 |
 
 ------
 
