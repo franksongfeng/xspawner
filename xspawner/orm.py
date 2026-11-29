@@ -738,7 +738,6 @@ _CONFIG_DEFAULTS = {
     "ssl": False,
     "certfile": "",
     "keyfile": "",
-    "libs": "",
     "additional": "",
 }
 

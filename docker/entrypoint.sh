@@ -44,7 +44,6 @@ args=(
 [ "${XSPAWNER_SSL:-false}" = "true" ] && args+=(--ssl)
 [ -n "${XSPAWNER_CERTFILE:-}" ] && args+=(--certfile "${XSPAWNER_CERTFILE}")
 [ -n "${XSPAWNER_KEYFILE:-}" ] && args+=(--keyfile "${XSPAWNER_KEYFILE}")
-[ -n "${XSPAWNER_LIBS:-}" ] && args+=(--libs "${XSPAWNER_LIBS}")
 [ -n "${XSPAWNER_ADDITIONAL:-}" ] && args+=(--additional "${XSPAWNER_ADDITIONAL}")
 
 {

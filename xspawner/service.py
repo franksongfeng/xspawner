@@ -42,7 +42,7 @@ Requires={}
 Type=simple
 WorkingDirectory={}
 {}ExecStartPre=/bin/sleep 1.0s
-{}ExecStart={}
+ExecStart={}
 Restart=on-failure
 TimeoutStopSec=30
 
@@ -76,33 +76,7 @@ Service={}.service
 WantedBy=sockets.target
 """
 
-PIP_PKG_RE = re.compile(
-    r"^[A-Za-z0-9][A-Za-z0-9_.\-]*"
-    r"(?:\[[A-Za-z0-9_.\-,]+\])?"
-    r"(?:(?:[<>!=~]=?|===)[A-Za-z0-9_.\-*,]+)*$"
-)
-
-
 logger = Log("service", "file", LOG_FILE, "info")
-
-
-def is_valid_pip_pkg(pkg: str) -> bool:
-    if not pkg or pkg.startswith("-"):
-        return False
-    return bool(PIP_PKG_RE.match(pkg))
-
-
-def split_libs(libs: str) -> list:
-    """
-    按英文逗号分割 libs，去除每项首尾空白，过滤空串。
-
-    统一入口，保证 service.py（systemd 安装）与 administrator.py（UI 预校验）
-    对 libs 的解析口径一致。
-    """
-    text = (libs or "").strip()
-    if not text:
-        return []
-    return [p.strip() for p in text.split(",") if p.strip()]
 
 
 # ---------------------------------------------------------------------------
@@ -363,34 +337,11 @@ def get_exec_cmd(config: Config) -> str:
         cmd_parts.extend(["--certfile", shlex.quote(config.certfile),
                           "--keyfile", shlex.quote(config.keyfile)])
 
-    libs = getattr(config, "libs", "") or ""
-    if libs:
-        cmd_parts.extend(["--libs", shlex.quote(libs)])
-
     additional = getattr(config, "additional", "") or ""
     if additional:
         cmd_parts.extend(["--additional", shlex.quote(additional)])
 
     return " ".join(cmd_parts)
-
-
-def _build_pip_install_pre(config: Config) -> str:
-    """
-    构造 ExecStartPre 行：在 systemd 启动服务进程前安装 libs。
-    """
-    pkgs = split_libs(getattr(config, "libs", "") or "")
-    if not pkgs:
-        return ""
-
-    for pkg in pkgs:
-        if not is_valid_pip_pkg(pkg):
-            raise ValueError(f"Invalid pip package spec in libs: {pkg!r}")
-
-    cmd = " ".join([
-        sys.executable, "-m", "pip", "install",
-        "--no-input", "--disable-pip-version-check", "--no-cache-dir",
-    ] + pkgs)
-    return "ExecStartPre={}\n".format(cmd)
 
 
 # ---------------------------------------------------------------------------
@@ -404,7 +355,6 @@ def generate_service_file(config: Config) -> str:
     保证子服务使用同一个数据库。
     """
     cmd = get_exec_cmd(config)
-    pip_pre = _build_pip_install_pre(config)
 
     if config.parent:
         prior_service = f"{unit_name(config.parent)}.service"
@@ -435,7 +385,7 @@ def generate_service_file(config: Config) -> str:
 
     service_content = SERVICE_TMPL.format(
         description, after, requires, part_of,
-        work_dir, environment, pip_pre, cmd
+        work_dir, environment, cmd
     )
 
     return service_content
@@ -646,7 +596,7 @@ if __name__ == "__main__":
                     print(f"  at line {e.lineno}, column {e.colno}: {e.msg}")
                     sys.exit(1)
 
-            # 字段完整性预检（libs 缺失时给出明确提示）
+            # 字段完整性预检（缺失字段时给出明确提示）
             expected = list(Config._fields)
             missing = [k for k in expected if k not in data]
             if missing:
@@ -654,7 +604,8 @@ if __name__ == "__main__":
                 print(f"  expected fields: {expected}")
                 sys.exit(1)
 
-            cfg = Config(**data)
+            # 忽略旧版本遗留的多余字段（如已删除的 libs）
+            cfg = Config(**{k: data[k] for k in expected})
 
             # 内部自调用用（避免 NAT 回环；当内部 HTTPS 时关闭证书校验）
             local_ssl = bool(cfg.ssl and cfg.certfile and cfg.keyfile)

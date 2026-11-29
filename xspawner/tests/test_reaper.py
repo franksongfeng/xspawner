@@ -33,7 +33,7 @@ def _config(**overrides):
     fields = dict(
         id="admin", plugin="administrator", host="localhost", port=8000,
         access="0.0.0.0", parent="", log=True, severity="info",
-        ssl=False, certfile="", keyfile="", libs="", additional="",
+        ssl=False, certfile="", keyfile="", additional="",
     )
     fields.update(overrides)
     return Config(**fields)

@@ -123,7 +123,7 @@ def _make_config(**overrides):
     fields = dict(
         id="admin", plugin="administrator", host="example.com", port=8000,
         access="127.0.0.1", parent="", log=True, severity="info",
-        ssl=False, certfile="", keyfile="", libs="", additional="",
+        ssl=False, certfile="", keyfile="", additional="",
     )
     fields.update(overrides)
     return Config(**fields)

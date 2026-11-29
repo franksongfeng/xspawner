@@ -1160,7 +1160,9 @@ class Spawner(XSpawner): # NOQA
             # /start_child 只有 {"id": ...} 时，该 id 必须已在状态表里登记；
             # 只有带完整 Config 字段的请求（/create、/deploy_child）才允许新建，
             # 否则会用父服务的端口/插件拼出一个假服务写进 systemd。
-            child_config = self._config._replace(**data)._replace(parent=self._config.id)
+            # 旧版本客户端可能仍带已删除的字段（如 libs），这里只取当前字段。
+            fields = {k: v for k, v in data.items() if k in Config._fields}
+            child_config = self._config._replace(**fields)._replace(parent=self._config.id)
         else:
             self.eLog(
                 "Failed to start child, no stored config for {} and data is incomplete"
@@ -1452,8 +1454,7 @@ class Spawner(XSpawner): # NOQA
             parent=self._config.id,
             plugin=plugin_id,
             id=child_id,
-            port=child_port,
-            libs=fargs.get("libs", "") if fargs else ""
+            port=child_port
         )
 
         if not await self.addValue(child_config.id, config_to_dict(child_config)):

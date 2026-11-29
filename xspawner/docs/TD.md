@@ -115,7 +115,6 @@ sudo /usr/bin/python3 -u -m xspawner --id admin --plugin administrator --host ex
 | `parent` | `XSPAWNER_PARENT` |
 | `log` / `severity` | `XSPAWNER_LOG` / `XSPAWNER_SEVERITY` |
 | `ssl` / `certfile` / `keyfile` | `XSPAWNER_SSL` / `XSPAWNER_CERTFILE` / `XSPAWNER_KEYFILE` |
-| `libs` | `XSPAWNER_LIBS` |
 | `additional` | `XSPAWNER_ADDITIONAL` |
 
 参数 id 的解释：

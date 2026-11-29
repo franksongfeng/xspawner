@@ -29,7 +29,7 @@ from tortoise import Tortoise
 import tornado.ioloop
 
 from xspawner.service import (
-    get_service_status_text_async, split_libs, is_valid_pip_pkg, close_service)
+    get_service_status_text_async, close_service)
 from xspawner.xspawner import Spawner, UiHandler #NOQA
 from xspawner.orm import is_config_data #NOQA
 from xspawner.log import LEVELS #NOQA
@@ -311,14 +311,6 @@ class Administrator(Spawner): # NOQA
                     help_text="支持拖拽文件到此区域",
                     required=True
                 ),
-                input(
-                    label="依赖库",
-                    name="libs",
-                    type=TEXT,
-                    placeholder="pip 包名，以逗号分割（如：requests, numpy>=1.20, flask[async]）",
-                    help_text="可选。服务启动时自动安装这些 pip 库；支持版本约束与 extras",
-                    required=False
-                ),
                 textarea(
                     label="附加信息",
                     name="additional",
@@ -349,19 +341,11 @@ class Administrator(Spawner): # NOQA
         srvport = data["port"]
         srvseverity = data["severity"] or "info"
         additional_raw = data.get("additional") or ""
-        libs_raw = (data.get("libs") or "").strip()
 
         # 单文件模块和 zip 都由 _upload_plugin 统一安装为同名包目录，
         # 不再需要在创建页区分/阻止两种形态。
         stem, fext = os.path.splitext(fname)
         fext = fext.lower()
-
-        # 提前校验，与 service.split_libs 同口径
-        if libs_raw:
-            for pkg in split_libs(libs_raw):
-                if not is_valid_pip_pkg(pkg):
-                    put_error('Invalid pip package spec: {}'.format(pkg))
-                    return
 
         if srvname:
             if srvname in await self.getValues():
@@ -428,7 +412,6 @@ class Administrator(Spawner): # NOQA
             "ssl": self._config.ssl,
             "certfile": self._config.certfile,
             "keyfile": self._config.keyfile,
-            "libs": libs_raw,
             "additional": additional_raw
         }
 

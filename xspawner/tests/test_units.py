@@ -14,7 +14,7 @@ def _config(**overrides):
     fields = dict(
         id="demo", plugin="helloworld", host="localhost", port=9001,
         access="127.0.0.1", parent="admin", log=True, severity="info",
-        ssl=False, certfile="", keyfile="", libs="", additional="",
+        ssl=False, certfile="", keyfile="", additional="",
     )
     fields.update(overrides)
     return Config(**fields)

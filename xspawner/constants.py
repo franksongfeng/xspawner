@@ -25,4 +25,4 @@ LOCAL_DB = os.path.join(DATA_DIR, f"{CLUSTER}.db")
 LOCAL_DB_URL = "sqlite:///" + LOCAL_DB
 LOG_FILE = os.path.join(DATA_DIR, f"{CLUSTER}.log")
 
-Config = namedtuple('Config', ['id', 'plugin', 'host', 'port', 'access', 'parent', 'log', 'severity', 'ssl', 'certfile', 'keyfile', 'libs', 'additional'])
+Config = namedtuple('Config', ['id', 'plugin', 'host', 'port', 'access', 'parent', 'log', 'severity', 'ssl', 'certfile', 'keyfile', 'additional'])
