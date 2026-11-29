@@ -581,4 +581,3 @@ def wait_for_service_stopped(srv_id: str, timeout: int = 30,
         time.sleep(interval)
     logger.error(f"Service {unit} still active after {timeout}s")
     return False
-                    sys.exit(1)
