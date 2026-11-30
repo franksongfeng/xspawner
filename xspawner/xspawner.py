@@ -1224,9 +1224,11 @@ class Spawner(XSpawner): # NOQA
         # 等待子服务真正可用：socket activation 下端口在应用启动前就已监听，
         # 不能用 wait_port_sync 判断就绪，必须以 /get_info 返回为准。
         child_addr = self.getLocalAddr(child_config.port)
-        info = await self._wait_http_ready(
+        # Run retries inside an asyncio task so PyWebIO receives the final
+        # result, even if an intermediate probe raises during startup.
+        info = await asyncio.ensure_future(self._wait_http_ready(
             child_addr, timeout=SERVICE_READY_TIMEOUT,
-            service_id=child_id)
+            service_id=child_id))
         if not isinstance(info, dict):
             self.eLog(
                 f"child {child_addr} did not become ready "
