@@ -309,7 +309,8 @@ def make_docs(filenames):
 
     def read_file(filename):
         if os.path.isfile(filename):
-            return open(filename, "rb").read()
+            with open(filename, "rb") as source:
+                return source.read()
         else:
             return r''
 
