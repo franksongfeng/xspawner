@@ -90,6 +90,20 @@ class ChildReaperTests(unittest.IsolatedAsyncioTestCase):
             self.srv.delValue.assert_awaited_once_with("child1")
             close.assert_called_once_with("child1")
 
+    async def test_failed_cleanup_preserves_registration_for_next_poll(self):
+        self.srv.getValues.return_value = {"child1": self._child()}
+        self.srv.postJson.side_effect = OSError("unreachable")
+        with mock.patch.object(admin, "close_service",
+                               side_effect=[False, OSError("systemd unavailable"), True]) as close:
+            for _ in range(admin.CHILD_DEAD_THRESHOLD + 1):
+                await self.srv._reap_dead_children()
+            self.srv.delValue.assert_not_awaited()
+
+            await self.srv._reap_dead_children()
+            self.srv.delValue.assert_awaited_once_with("child1")
+            self.assertEqual(close.call_count, 3)
+            self.assertNotIn("child1", self.srv._child_failures)
+
     async def test_alive_child_kept(self):
         self.srv.getValues.return_value = {"child1": self._child()}
         for _ in range(admin.CHILD_DEAD_THRESHOLD + 2):
@@ -120,8 +134,9 @@ class ChildReaperTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_child_without_port_is_removed(self):
         self.srv.getValues.return_value = {"noport": self._child("noport", port=0)}
-        for _ in range(admin.CHILD_DEAD_THRESHOLD):
-            await self.srv._reap_dead_children()
+        with mock.patch.object(admin, "close_service", return_value=True):
+            for _ in range(admin.CHILD_DEAD_THRESHOLD):
+                await self.srv._reap_dead_children()
         self.srv.postJson.assert_not_awaited()
         self.srv.delValue.assert_awaited_once_with("noport")
 

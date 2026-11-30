@@ -486,12 +486,18 @@ def close_service(srv_id: str) -> bool:
     try:
         service_path = f"{SERVICE_DIR}/{unit}.service"
         socket_path = f"{SERVICE_DIR}/{unit}.socket"
-        stop_service(srv_id)
-        stop_socket(srv_id)
-        logger.info(f"Stopped service/socket {unit}")
-        disable_service(srv_id)
-        disable_socket(srv_id)
-        logger.info(f"Disabled service/socket {unit}")
+        # Stop the listening socket first so connections cannot reactivate the service.
+        for unit_file, path, stop, disable in (
+            (f"{unit}.socket", socket_path, stop_socket, disable_socket),
+            (f"{unit}.service", service_path, stop_service, disable_service),
+        ):
+            if not os.path.exists(path):
+                status = get_service_status(unit_file)
+                if (status.get("LoadState") == "not-found"
+                        and status.get("ActiveState") == "inactive"):
+                    continue
+            if not stop(srv_id) or not disable(srv_id):
+                return False
         for path in (service_path, socket_path):
             if os.path.exists(path):
                 os.unlink(path)

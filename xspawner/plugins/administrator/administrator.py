@@ -876,18 +876,18 @@ class Administrator(Spawner): # NOQA
         """清理失效子服务：删除残留 unit 和状态表记录（保留插件文件）。"""
         self.wLog("removing dead child {}".format(child_id))
         try:
-            close_service(child_id)
+            if not close_service(child_id):
+                self.eLog("failed to close dead child {}".format(child_id))
+                return
         except Exception as e:
             self.eLog("close_service({}) failed: {}: {}".format(
                 child_id, type(e).__name__, e))
-        try:
-            if await self.delValue(child_id):
-                self.wLog("dead child {} removed from state".format(child_id))
-            else:
-                self.eLog(
-                    "failed to remove state of dead child {}".format(child_id))
-        finally:
+            return
+        if await self.delValue(child_id):
             self._child_failures.pop(child_id, None)
+            self.wLog("dead child {} removed from state".format(child_id))
+        else:
+            self.eLog("failed to remove state of dead child {}".format(child_id))
 
 
 ##############################################################################

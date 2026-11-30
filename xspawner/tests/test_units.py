@@ -4,8 +4,12 @@
 
 """systemd socket activation 单元生成的测试。"""
 
+import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
+from xspawner import service
 from xspawner.constants import Config
 from xspawner.service import generate_service_file, generate_socket_file
 
@@ -45,6 +49,37 @@ class UnitGenerationTests(unittest.TestCase):
     def test_socket_without_parent_has_no_partof(self):
         text = generate_socket_file(_config(parent=""))
         self.assertNotIn("PartOf=", text)
+
+
+class UnitCleanupTests(unittest.TestCase):
+    def test_systemctl_failure_preserves_unit_files(self):
+        for command in ("stop_socket", "disable_socket", "stop_service", "disable_service"):
+            with self.subTest(command=command), tempfile.TemporaryDirectory() as directory:
+                unit_files = [Path(directory) / name for name in ("demo.service", "demo.socket")]
+                for path in unit_files:
+                    path.touch()
+                with mock.patch.object(service, "SERVICE_DIR", directory), \
+                        mock.patch.multiple(service, **{
+                            name: mock.Mock(return_value=name != command)
+                            for name in ("stop_socket", "disable_socket",
+                                         "stop_service", "disable_service")
+                        }), mock.patch.object(service, "reload_systemd") as reload:
+                    self.assertFalse(service.close_service("demo"))
+                reload.assert_not_called()
+                self.assertTrue(all(path.is_file() for path in unit_files))
+
+    def test_cleanup_can_retry_reload_after_units_have_been_removed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "demo.service").touch()
+            (Path(directory) / "demo.socket").touch()
+            with mock.patch.object(service, "SERVICE_DIR", directory), \
+                    mock.patch.object(service, "_run_systemctl") as run, \
+                    mock.patch.object(service, "get_service_status", return_value={
+                        "LoadState": "not-found", "ActiveState": "inactive"}):
+                run.side_effect = [True, True, True, True, False, True]
+                self.assertFalse(service.close_service("demo"))
+                self.assertTrue(service.close_service("demo"))
+            self.assertEqual(run.call_args_list[-2:], [mock.call(["daemon-reload"])] * 2)
 
 
 if __name__ == "__main__":
