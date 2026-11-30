@@ -540,12 +540,16 @@ class Administrator(Spawner): # NOQA
         try:
             if not await self._install_plugin(
                     source["content"], target_fname, {},
-                    validate=True, expected_class=old_class):
+                    validate=True, expected_class=old_class, install_dependencies=True):
                 put_error(
                     "插件上传失败：新插件必须导出与当前服务相同的类名 {}".format(
                         old_class))
                 return
             res = await self._upgrade_child(None, {"id": srv_id})
+        except PluginDependencyError as e:
+            self.eLog(f"Could not install dependencies for {target_fname}: {e}")
+            put_error(f"安装插件依赖失败：{e}")
+            return
         except Exception as e:
             self.eLog(traceback.format_exc())
             put_error("更新失败: {}: {}".format(type(e).__name__, e))

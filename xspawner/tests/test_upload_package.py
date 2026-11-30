@@ -15,6 +15,7 @@ from unittest import mock
 
 import xspawner.xspawner as xs
 import xspawner.validation as validation
+from xspawner.plugins.administrator import administrator as admin
 
 
 class _NullLogger:
@@ -132,6 +133,48 @@ class UploadPackageTests(unittest.IsolatedAsyncioTestCase):
             xs.sys.executable, "-m", "pip", "install", "--no-input", "--",
             "requests>=2", "click[extra]>=8",
         ])
+
+    async def run_upgrade_page(self, pip_error=None):
+        srv = object.__new__(admin.Administrator)
+        srv._logger = _NullLogger()
+        srv._config = xs.Config(id="admin", plugin="administrator", host="localhost",
+                                port=8000, access="127.0.0.1", parent="", log=True,
+                                severity="info", ssl=False, certfile="", keyfile="", additional="")
+        child = srv._config._replace(id="child", parent="admin", plugin="demo", port=8001)
+        srv.getValues = mock.AsyncMock(return_value={"child": child._asdict()})
+        srv.getValue = mock.AsyncMock(return_value=child._asdict())
+        srv.postJson = mock.AsyncMock(return_value={"class": "Demo"})
+        srv._upgrade_child = mock.AsyncMock(return_value={"pid": 123})
+        uploaded = b'# /// script\n# dependencies = ["pysmb"]\n# ///\nclass Demo: pass\n'
+        form = {"id": "child", "source": {"filename": "demo.py", "content": uploaded}}
+        with mock.patch.multiple(admin, set_env=mock.DEFAULT, put_html=mock.DEFAULT,
+                                 put_info=mock.DEFAULT, put_error=mock.DEFAULT,
+                                 put_success=mock.DEFAULT, select=mock.DEFAULT,
+                                 file_upload=mock.DEFAULT, input_group=mock.AsyncMock(return_value=form)) as ui, \
+                mock.patch.object(xs.subprocess, "run", side_effect=pip_error) as pip, \
+                mock.patch.object(xs, "_plugin_class_available", return_value=type("Demo", (), {})):
+            await xs.UiHandler.path_map["/upgrade"](srv)
+        self.assertEqual(pip.call_args.args[0], [
+            xs.sys.executable, "-m", "pip", "install", "--no-input", "--", "pysmb"])
+        return srv, ui
+
+    async def test_upgrade_page_installs_new_requirement(self):
+        srv, ui = await self.run_upgrade_page()
+        srv._upgrade_child.assert_awaited_once_with(None, {"id": "child"})
+        ui["put_success"].assert_called_once()
+
+    async def test_upgrade_page_keeps_service_running_on_dependency_failure(self):
+        pkg = os.path.join(self.tmp, "demo")
+        os.mkdir(pkg)
+        init = os.path.join(pkg, "__init__.py")
+        with open(init, "wb") as source:
+            source.write(b"# original")
+        failure = subprocess.CalledProcessError(1, ["pip"], stderr="offline")
+        srv, ui = await self.run_upgrade_page(failure)
+        srv._upgrade_child.assert_not_awaited()
+        self.assertIn("offline", ui["put_error"].call_args.args[0])
+        with open(init, "rb") as source:
+            self.assertEqual(source.read(), b"# original")
 
     async def test_pip_failure_preserves_existing_plugin(self):
         pkg = os.path.join(self.tmp, "demo")
