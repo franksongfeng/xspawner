@@ -54,7 +54,7 @@ from xspawner.log import Log # NOQA
 from xspawner.constants import (
     Config, LOCAL_DB_URL, LOG_FILE, PLUGIN_DIR, PLUGIN_PKG, RES_DIR_TEMP,
 )
-from xspawner.orm import open_database, drop_database, backup_database, config_to_dict, value_to_config, is_config_data, set_state_table, StateModel #NOQA
+from xspawner.orm import open_database, config_to_dict, value_to_config, is_config_data, set_state_table, StateModel #NOQA
 from xspawner.service import open_service, close_service, get_service_status, upgrade_service # NOQA
 from xspawner.proxy import _prefix, caddy_is_running, caddy_add_route, caddy_del_route  # NOQA
 from xspawner.misc import getSSLContext, zip_folder, make_multipart_request, make_multipart_form, make_docs, parse_reply, get_file_type, is_module_available, is_port_used, getWorkDir, get_similar_cls # NOQA
@@ -1137,36 +1137,6 @@ class Spawner(XSpawner): # NOQA
     @ApiHandler.route("/get_config")
     def _get_config(self, headers: dict, data: dict):
         return self._config._asdict()
-
-    @ApiHandler.route("/backup_db")
-    async def _backup_db(self, headers: dict, data: dict):
-        self.iLog("{}::_backup_db BEG".format(self.__class__.__name__))
-        if "conn" not in data:
-            self.eLog("Failed to backup db, No conn in data")
-            return False
-        try:
-            loop = self._ioloop.asyncio_loop
-            rt = await loop.run_in_executor(None, backup_database, data["conn"])
-            self.iLog("{}::_backup_db END {}".format(self.__class__.__name__, rt))
-            return rt
-        except Exception as e:
-            self.eLog(f"Exception on backup db {e}")
-            return False
-
-
-    @ApiHandler.route("/drop_db")
-    async def _drop_db(self, headers: dict, data: dict):
-        self.iLog("{}::_drop_db BEG".format(self.__class__.__name__))
-        if "conn" not in data:
-            self.eLog("Failed to drop db, No conn in data")
-            return False
-        try:
-            await drop_database(data["conn"])
-            self.iLog("{}::_drop_db END".format(self.__class__.__name__))
-        except Exception as e:
-            self.eLog(f"Exception on drop db {e}")
-            return False
-        return True
 
     @ApiHandler.route("/get_children")
     async def _get_children(self, headers: dict, data: dict):
