@@ -4,7 +4,7 @@
 
 ```mermaid
 classDiagram
-    class Spawnable {
+    class XSpawnerable {
     }
 
     class XSpawner {
@@ -34,7 +34,7 @@ classDiagram
         log
     }
 
-    Spawnable <|-- XSpawner
+    XSpawnerable <|-- XSpawner
     
     XSpawner <|-- Spawner
 
@@ -43,7 +43,7 @@ classDiagram
     Spawner <|-- Manager
 ```
 
-- **Spawnable**: 应用或者服务的基础接口
+- **XSpawnerable**: 应用或者服务的基础接口
 - **XSpawner**: 实现了Web请求调度核心功能
 - **Spawner**: 具有了子服务管理功能，是所有插件的基类
 - **Administrator**: 子服务管理插件

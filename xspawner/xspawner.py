@@ -516,7 +516,7 @@ class ProxyHandler(tornado.web.RequestHandler):
         await self._proxy("OPTIONS")
 
 
-class Spawnable(object):
+class XSpawnerable(object):
 
     def __init__(self, config: Config, **others):
         raise NotImplementedError
@@ -546,7 +546,7 @@ class Spawnable(object):
         raise NotImplementedError
 
 
-class XSpawner(Spawnable):
+class XSpawner(XSpawnerable):
     _instance = None
     _logger = None
     _loop = None
