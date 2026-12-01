@@ -369,9 +369,9 @@ class ApiHandler(tornado.web.RequestHandler):
 
     async def _handle(self, path, headers, body, content_type):
         """POST/GET 共用的转发+等待+回写逻辑。"""
-        gServer = XSpawner.getServer()
-        assert gServer
-        q = gServer._req_queue
+        gInstance = XSpawner.getInstance()
+        assert gInstance
+        q = gInstance._req_queue
 
         if path not in self.path_map:
             self.write('false')
@@ -458,11 +458,11 @@ class ProxyHandler(tornado.web.RequestHandler):
     SUPPORTED_METHODS = ("GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS")
 
     async def _proxy(self, method):
-        gServer = XSpawner.getServer()
-        gServer.iLog(f"ProxyHandler._proxy BEG {method} {self.path_args} use_caddy={gServer.use_caddy()}")
+        gInstance = XSpawner.getInstance()
+        gInstance.iLog(f"ProxyHandler._proxy BEG {method} {self.path_args} use_caddy={gInstance.use_caddy()}")
         srv_id = self.path_args[0]
         rest = self.path_args[1] or ""
-        value = await gServer.getValue(srv_id)
+        value = await gInstance.getValue(srv_id)
         if not is_config_data(value):
             self.set_status(404)
             self.write("Not Found Config of {srv_id}")
@@ -484,7 +484,7 @@ class ProxyHandler(tornado.web.RequestHandler):
                 follow_redirects=False, raise_error=False,
                 validate_cert=False, request_timeout=60)
         except Exception as e:
-            gServer.eLog("proxy {} {} failed: {}".format(method, srv_id, e))
+            gInstance.eLog("proxy {} {} failed: {}".format(method, srv_id, e))
             self.set_status(502)
             self.write("Bad Gateway")
             return
@@ -498,7 +498,7 @@ class ProxyHandler(tornado.web.RequestHandler):
         if resp.body:
             self.write(resp.body)
         self.finish()
-        gServer.iLog("ProxyHandler._proxy END")
+        gInstance.iLog("ProxyHandler._proxy END")
 
     async def get(self, srv_id, rest):
         await self._proxy("GET")
@@ -1023,30 +1023,48 @@ class XSpawner(XSpawnerable):
 
     # 所有子类共享单例
     @classmethod
-    def getServer(cls,**kwargs):
+    def getInstance(cls,**kwargs):
         if XSpawner._instance is None:
             XSpawner._instance = cls(
                 **kwargs
             )
-            print("{}::getServer XSpawner's singleton is created".format(cls.__name__))
+            print("{}::getInstance XSpawner's singleton is created".format(cls.__name__))
         return XSpawner._instance
 
     @classmethod
     def isChildClass(cls, kls):
         return issubclass(kls, cls) and kls is not cls
 
-    async def testServer(self, port):
-        self.iLog("testServer BEG {}".format(port))
+    async def testService(self, port):
+        self.iLog("testService BEG {}".format(port))
         tcp_client = tornado.tcpclient.TCPClient()
         try:
             stream = await tcp_client.connect("127.0.0.1", port)
             stream.close()  # connect succeed and clost it
-            self.iLog("testServer END true")
+            self.iLog("testService END true")
             return True
         except Exception as e:
             self.eLog(f'WARN: 127.0.0.1:{port} is not connected: {e}')
-            self.wLog("testServer END false")
+            self.wLog("testService END false")
             return False    # failed and stop connect try
+
+    async def waitService(self, port, timeout=30, interval=0.5):
+        self.iLog(f"waitService BEG port={port} timeout={timeout}")
+        deadline = time.time() + timeout
+        tcp_client = tornado.tcpclient.TCPClient()
+        attempt = 0
+        while time.time() < deadline:
+            attempt += 1
+            try:
+                stream = await tcp_client.connect("127.0.0.1", port)
+                stream.close()
+                self.iLog(f"waitService END ready 127.0.0.1:{port} (attempt {attempt})")
+                return True
+            except Exception as e:
+                self.iLog(f"waitService attempt {attempt} failed: {type(e).__name__}: {e}")
+            await tornado.gen.sleep(interval)
+        self.eLog(f"waitService END timeout 127.0.0.1:{port}")
+        return False
 
     # jdata is dict or bool/int/list or None
     async def postJson(self, url, jdata, timeout=HTTP_REQUEST_TIMEOUT):
@@ -1078,24 +1096,6 @@ class XSpawner(XSpawnerable):
         rt = await postAsync(url, headers, body, timeout=timeout)
         self.iLog(f"postForm END {rt}")
         return rt
-
-    async def waitForService(self, port, timeout=30, interval=0.5):
-        self.iLog(f"waitForService BEG port={port} timeout={timeout}")
-        deadline = time.time() + timeout
-        tcp_client = tornado.tcpclient.TCPClient()
-        attempt = 0
-        while time.time() < deadline:
-            attempt += 1
-            try:
-                stream = await tcp_client.connect("127.0.0.1", port)
-                stream.close()
-                self.iLog(f"waitForService END ready 127.0.0.1:{port} (attempt {attempt})")
-                return True
-            except Exception as e:
-                self.iLog(f"waitForService attempt {attempt} failed: {type(e).__name__}: {e}")
-            await tornado.gen.sleep(interval)
-        self.eLog(f"waitForService END timeout 127.0.0.1:{port}")
-        return False
 
     def getLogFile(self):
         return LOG_FILE

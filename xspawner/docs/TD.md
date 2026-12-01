@@ -9,7 +9,7 @@ classDiagram
 
     class XSpawner {
         req_loop
-        getServer
+        getInstance
         postJson
         postForm
         getInfo

@@ -36,7 +36,7 @@ class ProxyTests(AsyncHTTPTestCase):
         config = _make_config(id="child", port=self.get_http_port())
         server = mock.Mock()
         server.getValue = mock.AsyncMock(return_value=config._asdict())
-        patcher = mock.patch.object(XSpawner, "getServer", return_value=server)
+        patcher = mock.patch.object(XSpawner, "getInstance", return_value=server)
         patcher.start()
         self.addCleanup(patcher.stop)
 
