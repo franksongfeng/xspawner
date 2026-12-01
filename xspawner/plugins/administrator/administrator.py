@@ -609,11 +609,9 @@ class Administrator(Spawner): # NOQA
 
         srvname = data["id"]
         srvport = value.get("port")
-        srvapp = value.get("plugin") or ""
         srvpid = "-"
 
-        # 子服务可能已经停止：拿不到 /get_info 时不要中断删除流程，
-        # 用状态表里的 plugin 继续停服并清理
+        # 子服务可能已经停止：拿不到 /get_info 时仍继续删除服务。
         if srvport:
             srvaddr = self.getLocalAddr(srvport)
             try:
@@ -625,7 +623,6 @@ class Administrator(Spawner): # NOQA
                 res = None
             if isinstance(res, dict):
                 srvpid = res.get("pid") or "-"
-                srvapp = res.get("plugin") or srvapp
             else:
                 put_warning("Server {} is unreachable, stop it directly.".format(srvname))
         else:
@@ -643,15 +640,6 @@ class Administrator(Spawner): # NOQA
             return
 
         put_success("Server <{} :{}> is deleted.".format(srvname, srvpid))
-        if srvapp and srvapp not in ["administrator"]:
-            try:
-                if await self._clean_plugin(None, {"plugin": srvapp}):
-                    put_success("Plugin {} is cleaned.".format(srvapp))
-                    self.iLog("Plugin {} is cleaned.".format(srvapp))
-            except Exception as e:
-                self.eLog(f"clean plugin {srvapp} failed: {e}")
-                put_warning("Plugin {} cleanup failed: {}".format(srvapp, e))
-
         self.iLog("{}::_delete END".format(self.__class__.__name__))
 
 
