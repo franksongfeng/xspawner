@@ -1039,7 +1039,7 @@ class XSpawner(XSpawnerable):
         self.iLog("testServer BEG {}".format(port))
         tcp_client = tornado.tcpclient.TCPClient()
         try:
-            stream = await tcp_client.connect("127.0.0.1", port, ssl_options=None)
+            stream = await tcp_client.connect("127.0.0.1", port)
             stream.close()  # connect succeed and clost it
             self.iLog("testServer END true")
             return True
@@ -1079,22 +1079,22 @@ class XSpawner(XSpawnerable):
         self.iLog(f"postForm END {rt}")
         return rt
 
-    async def waitForService(self, port, host="127.0.0.1", timeout=30, interval=0.5):
-        self.iLog(f"waitForService BEG host={host} port={port} timeout={timeout}")
+    async def waitForService(self, port, timeout=30, interval=0.5):
+        self.iLog(f"waitForService BEG port={port} timeout={timeout}")
         deadline = time.time() + timeout
         tcp_client = tornado.tcpclient.TCPClient()
         attempt = 0
         while time.time() < deadline:
             attempt += 1
             try:
-                stream = await tcp_client.connect(host, port)
+                stream = await tcp_client.connect("127.0.0.1", port)
                 stream.close()
-                self.iLog(f"waitForService END ready {host}:{port} (attempt {attempt})")
+                self.iLog(f"waitForService END ready 127.0.0.1:{port} (attempt {attempt})")
                 return True
             except Exception as e:
                 self.iLog(f"waitForService attempt {attempt} failed: {type(e).__name__}: {e}")
             await tornado.gen.sleep(interval)
-        self.eLog(f"waitForService END timeout {host}:{port}")
+        self.eLog(f"waitForService END timeout 127.0.0.1:{port}")
         return False
 
     def getLogFile(self):
