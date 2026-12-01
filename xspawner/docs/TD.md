@@ -28,10 +28,11 @@ classDiagram
 
     class Administrator {
         /
-        create
-        delete
+        _start_service
+        _upgrade_service
+        _stop_service
         debug
-        log
+        _view_log
     }
 
     Workerable <|-- Worker
@@ -40,7 +41,6 @@ classDiagram
 
     Spawner <|-- Administrator
 
-    Spawner <|-- Manager
 ```
 
 - **Workerable**: 应用或者服务的基础接口
@@ -517,7 +517,7 @@ docker port xspawner
 curl -k -i https://<宿主机IP>/ping
 # 期望：200 OK, body = pong
 
-# 6) 子服务能启动（走 xspawner UI 的 /create）
+# 6) 子服务能启动（走 xspawner UI 的 /start_service）
 docker exec xspawner systemctl is-active <child_id>
 # 期望：active
 ```

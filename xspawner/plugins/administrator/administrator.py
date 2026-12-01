@@ -30,7 +30,10 @@ import tornado.ioloop
 
 from xspawner.service import (
     get_service_status_text_async, close_service)
-from xspawner.xspawner import PluginDependencyError, Spawner, UiHandler #NOQA
+from xspawner.xspawner import (
+    PluginDependencyError, Spawner, UiHandler, _get_script_requirements,
+    _install_requirements,
+)
 from xspawner.orm import is_config_data #NOQA
 from xspawner.log import LEVELS #NOQA
 from xspawner.misc import trim_code, filter_logs, delete_file, get_similar_cls, is_port_used # NOQA
@@ -259,10 +262,10 @@ class Administrator(Spawner): # NOQA
         put_html(tab_title.format("操作"))
         addr = self.getAddr()
         funcs = [
-            {"name": "创建服务", "url": "{}/create".format(addr)},
-            {"name": "更新服务", "url": "{}/upgrade".format(addr)},
-            {"name": "销毁服务", "url": "{}/delete".format(addr)},
-            {"name": "查看日志", "url": "{}/log".format(addr)},
+            {"name": "启动服务", "url": "{}/start_service".format(addr)},
+            {"name": "更新服务", "url": "{}/upgrade_service".format(addr)},
+            {"name": "停止服务", "url": "{}/stop_service".format(addr)},
+            {"name": "查看日志", "url": "{}/view_log".format(addr)},
             {"name": "调试接口", "url": "{}/debug".format(addr)},
         ]
         funcs_text = "\n".join(
@@ -271,14 +274,14 @@ class Administrator(Spawner): # NOQA
         put_markdown(funcs_text)
 
 
-    @UiHandler.route("/create")
+    @UiHandler.route("/start_service")
     @config(theme="yeti")
-    async def _create(self):
-        self.iLog("{}::_create BEG".format(self.__class__.__name__))
-        set_env(title="服务创建", output_animation=False)
+    async def _start_service(self):
+        self.iLog("{}::_start_service BEG".format(self.__class__.__name__))
+        set_env(title="启动服务", output_animation=False)
         put_html(f'<style>{CSS}</style>')
         data = await input_group(
-            "创建服务",
+            "启动服务",
             [
                 input(
                     label="名称",
@@ -343,7 +346,7 @@ class Administrator(Spawner): # NOQA
         additional_raw = data.get("additional") or ""
 
         # 单文件模块和 zip 都由 _upload_plugin 统一安装为同名包目录，
-        # 不再需要在创建页区分/阻止两种形态。
+        # 启动页以相同方式处理两种格式。
         stem, fext = os.path.splitext(fname)
         fext = fext.lower()
 
@@ -435,18 +438,18 @@ class Administrator(Spawner): # NOQA
                             if await self._clean_plugin(None, {"plugin": srvapp}):
                                 put_info("Plugin {} was cleaned.".format(srvapp))
                 return
-            put_success("Server {} is loaded to port {} successfully.".format(srvname, srvport))
-            self.iLog("{}::_create END".format(self.__class__.__name__))
+            put_success("Server {} started successfully on port {}.".format(srvname, srvport))
+            self.iLog("{}::_start_service END".format(self.__class__.__name__))
         else:
             put_error("Failed to start server {}.".format(srvname))
 
 
-    @UiHandler.route("/upgrade")
+    @UiHandler.route("/upgrade_service")
     @config(theme="yeti")
-    async def _upgrade(self):
+    async def _upgrade_service(self):
         """选择已登记的子服务并上传新插件源码，触发热更新。"""
-        self.iLog("{}::_upgrade BEG".format(self.__class__.__name__))
-        set_env(title="服务更新", output_animation=False)
+        self.iLog("{}::_upgrade_service BEG".format(self.__class__.__name__))
+        set_env(title="更新服务", output_animation=False)
         put_html(f'<style>{CSS}</style>')
 
         values = await self.getValues()
@@ -561,11 +564,11 @@ class Administrator(Spawner): # NOQA
 
         pid = res.get("pid") if isinstance(res, dict) else "-"
         put_success("服务 {} 更新成功，新进程 PID: {}。".format(srv_id, pid))
-        self.iLog("{}::_upgrade END".format(self.__class__.__name__))
+        self.iLog("{}::_upgrade_service END".format(self.__class__.__name__))
 
-    @UiHandler.route("/delete")
+    @UiHandler.route("/stop_service")
     @config(theme="yeti")
-    async def _delete(self):
+    async def _stop_service(self):
 
         values = await self.getValues()
         children = [k for k, v in values.items()
@@ -577,11 +580,11 @@ class Administrator(Spawner): # NOQA
             with popup('选择已运行的服务'):
                 put_buttons(children, onclick=set_value_and_close_popup, outline=True)
 
-        self.iLog("{}::_delete BEG".format(self.__class__.__name__))
-        set_env(title="服务销毁", output_animation=False)
+        self.iLog("{}::_stop_service BEG".format(self.__class__.__name__))
+        set_env(title="停止服务", output_animation=False)
         put_html(f'<style>{CSS}</style>')
         data = await input_group(
-            "销毁服务",
+            "停止服务",
             [
                 input(
                     label="名称",
@@ -599,7 +602,7 @@ class Administrator(Spawner): # NOQA
             return
 
         if data["id"] == self._config.id:
-            put_error("Cannot delete the current service itself")
+            put_error("Cannot stop the current service itself")
             return
 
         value = await self.getValue(data["id"])
@@ -611,7 +614,7 @@ class Administrator(Spawner): # NOQA
         srvport = value.get("port")
         srvpid = "-"
 
-        # 子服务可能已经停止：拿不到 /get_info 时仍继续删除服务。
+        # 子服务可能已经停止：拿不到 /get_info 时仍继续停服和移除登记。
         if srvport:
             srvaddr = self.getLocalAddr(srvport)
             try:
@@ -628,7 +631,7 @@ class Administrator(Spawner): # NOQA
         else:
             put_warning("Server {} has no port in config, stop it directly.".format(srvname))
 
-        put_info("Server <{} :{}> will be deleted.".format(srvname, srvpid))
+        put_info("Server <{} :{}> will be stopped.".format(srvname, srvpid))
         try:
             stopped = await self._stop_child(None, {"id": srvname})
         except Exception as e:
@@ -639,14 +642,14 @@ class Administrator(Spawner): # NOQA
             put_error("Failed to stop server {}".format(srvname))
             return
 
-        put_success("Server <{} :{}> is deleted.".format(srvname, srvpid))
-        self.iLog("{}::_delete END".format(self.__class__.__name__))
+        put_success("Server <{} :{}> is stopped.".format(srvname, srvpid))
+        self.iLog("{}::_stop_service END".format(self.__class__.__name__))
 
 
-    @UiHandler.route("/log")
+    @UiHandler.route("/view_log")
     @config(theme="yeti")
-    async def _log(self):
-        set_env(title="服务日志", output_animation=False)
+    async def _view_log(self):
+        set_env(title="查看日志", output_animation=False)
         logfile = self.getLogFile()
         if not os.path.isfile(logfile):
             return
@@ -668,10 +671,29 @@ class Administrator(Spawner): # NOQA
 
 
     async def _run_debug_code(self, code):
-        """执行调试代码：渲染 PyWebIO 元素，并捕获 print 输出。"""
+        """安装脚本依赖并执行调试代码，捕获 print 输出。"""
         self.iLog("_debug_code BEG")
         output_buffer = io.StringIO()
         try:
+            compiled = compile(
+                code, "<debug>", "exec",
+                flags=ast.PyCF_ALLOW_TOP_LEVEL_AWAIT,
+            )
+            requirements = _get_script_requirements(code, "<debug>")
+            if requirements:
+                def install_dependencies():
+                    # PyWebIO 通过 Future.result() 恢复会话，在线程中捕获安装异常。
+                    try:
+                        _install_requirements(requirements)
+                    except Exception as e:
+                        return e
+                    return None
+
+                loop = tornado.ioloop.IOLoop.current()
+                error = await loop.run_in_executor(None, install_dependencies)
+                if error is not None:
+                    raise error
+
             # 构造统一的执行命名空间：
             #   - 用 dict(globals()) 而不是直接 globals()，避免多次调试累积污染 administrator 模块的全局命名空间
             #   - 以 administrator 模块的 globals 为基础（保证 put_text / put_code /
@@ -684,13 +706,13 @@ class Administrator(Spawner): # NOQA
             ns["self"] = self
 
             with contextlib.redirect_stdout(output_buffer):
-                compiled = compile(
-                    code, "<debug>", "exec",
-                    flags=ast.PyCF_ALLOW_TOP_LEVEL_AWAIT,
-                )
                 result = eval(compiled, ns, ns)
                 if inspect.iscoroutine(result):
                     await result
+        except PluginDependencyError as e:
+            self.eLog(f"Could not install debug dependencies: {e}")
+            put_error(f"调试依赖安装失败：{e}")
+            return
         except Exception as e:
             e_str = "Exception: {}\n{}".format(str(e), traceback.format_exc())
             self.eLog(e_str)
@@ -738,7 +760,8 @@ class Administrator(Spawner): # NOQA
                             name='code',
                             value=data["code"],
                             help_text="渲染 PyWebIO 元素；支持顶层 await / async 代码；"
-                                      "显示 print 输出；提供 self 调用 · 支持拖拽文件到代码块",
+                                      "显示 print 输出；提供 self 调用；"
+                                      "支持 PEP 723 依赖声明和拖拽文件到代码块",
                             rows=25,
                             code={
                                 "mode": "python",

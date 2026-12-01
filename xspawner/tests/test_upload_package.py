@@ -153,7 +153,7 @@ class UploadPackageTests(unittest.IsolatedAsyncioTestCase):
                                  file_upload=mock.DEFAULT, input_group=mock.AsyncMock(return_value=form)) as ui, \
                 mock.patch.object(xs.subprocess, "run", side_effect=pip_error) as pip, \
                 mock.patch.object(xs, "_plugin_class_available", return_value=type("Demo", (), {})):
-            await xs.UiHandler.path_map["/upgrade"](srv)
+            await xs.UiHandler.path_map["/upgrade_service"](srv)
         self.assertEqual(pip.call_args.args[0], [
             xs.sys.executable, "-m", "pip", "install", "--no-input", "--", "pysmb"])
         return srv, ui

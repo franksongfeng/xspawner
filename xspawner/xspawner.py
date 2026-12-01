@@ -230,13 +230,38 @@ def _stage_plugin_package(stem, ext, fdata):
 
 
 class PluginDependencyError(RuntimeError):
-    """创建服务时无法解析或安装插件依赖。"""
+    """无法解析或安装 PEP 723 依赖。"""
+
+
+def _get_script_requirements(code, filename):
+    # pipx 1.7.1 的 PEP 723 解析器支持本项目的 Python 3.8 运行环境。
+    try:
+        from pipx.commands.run import _get_requirements_from_script
+        return _get_requirements_from_script(code) or []
+    except Exception as e:
+        raise PluginDependencyError(f"Invalid PEP 723 metadata in {filename}: {e}") from e
+
+
+def _install_requirements(requirements):
+    if not requirements:
+        return
+    try:
+        subprocess.run(
+            [sys.executable, "-m", "pip", "install", "--no-input", "--", *requirements],
+            capture_output=True, text=True, errors="replace", check=True,
+            timeout=300)
+    except subprocess.CalledProcessError as e:
+        detail = (e.stderr or e.stdout or "").strip()
+        raise PluginDependencyError(
+            f"pip failed with exit code {e.returncode}: {detail[-2000:]}") from e
+    except subprocess.TimeoutExpired as e:
+        raise PluginDependencyError("pip installation timed out after 300 seconds") from e
+    except OSError as e:
+        raise PluginDependencyError(f"Could not run pip: {e}") from e
+    importlib.invalidate_caches()
 
 
 def _install_plugin_dependencies(pkg_stage):
-    # pipx 1.7.1 的 PEP 723 解析器支持本项目的 Python 3.8 运行环境。
-    from pipx.commands.run import _get_requirements_from_script
-
     requirements = {}
     for directory, dirs, files in os.walk(pkg_stage):
         dirs.sort()
@@ -244,28 +269,15 @@ def _install_plugin_dependencies(pkg_stage):
             if not name.endswith(".py"):
                 continue
             path = os.path.join(directory, name)
+            module = os.path.relpath(path, pkg_stage)
             try:
                 with tokenize.open(path) as source:
-                    for requirement in _get_requirements_from_script(source.read()) or ():
-                        requirements[requirement] = None
+                    code = source.read()
             except Exception as e:
-                module = os.path.relpath(path, pkg_stage)
-                raise PluginDependencyError(f"Invalid PEP 723 metadata in {module}: {e}") from e
-
-    if requirements:
-        try:
-            subprocess.run(
-                [sys.executable, "-m", "pip", "install", "--no-input", "--", *requirements],
-                capture_output=True, text=True, errors="replace", check=True,
-                timeout=300)
-        except subprocess.CalledProcessError as e:
-            detail = (e.stderr or e.stdout or "").strip()
-            raise PluginDependencyError(
-                f"pip failed with exit code {e.returncode}: {detail[-2000:]}") from e
-        except subprocess.TimeoutExpired as e:
-            raise PluginDependencyError("pip installation timed out after 300 seconds") from e
-        except OSError as e:
-            raise PluginDependencyError(f"Could not run pip: {e}") from e
+                raise PluginDependencyError(f"Could not read {module}: {e}") from e
+            for requirement in _get_script_requirements(code, module):
+                requirements[requirement] = None
+    _install_requirements(requirements)
 
 
 def _plugin_class_available(stem):
@@ -1177,7 +1189,7 @@ class Spawner(Worker): # NOQA
             child_config = value_to_config(value)
         elif all(name in data for name in Config._fields):
             # /start_child 只有 {"id": ...} 时，该 id 必须已在状态表里登记；
-            # 只有带完整 Config 字段的请求（/create、/deploy_child）才允许新建，
+            # 只有带完整 Config 字段的请求（/start_service、/deploy_child）才允许新建，
             # 否则会用父服务的端口/插件拼出一个假服务写进 systemd。
             # 旧版本客户端可能仍带已删除的字段（如 libs），这里只取当前字段。
             fields = {k: v for k, v in data.items() if k in Config._fields}
@@ -1216,7 +1228,7 @@ class Spawner(Worker): # NOQA
         self.iLog(f"child {child_addr} is ready")
 
         # 子服务不再自己写库，由父服务（一般是 administrator）在启动成功后登记。
-        # 只登记带了完整 Config 字段的请求（如 /create、/deploy_child），
+        # 只登记带了完整 Config 字段的请求（如 /start_service、/deploy_child），
         # 避免 /start_child {"id": ...} 这类部分请求把拼出来的配置写进库。
         if not is_config_data(value) and all(name in data for name in Config._fields):
             expected = config_to_dict(child_config)

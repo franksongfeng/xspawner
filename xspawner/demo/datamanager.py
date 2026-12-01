@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # Copyright © 2025 Song Feng.
-# manager.py
+# datamanager.py
 
 ##############################################################################
 # Libraries
@@ -35,7 +35,7 @@ _esc = lambda s: html.escape(str(s), quote=True)
 # Classes
 ##############################################################################
 
-class Manager(Spawner):
+class DataManager(Spawner):
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
@@ -618,7 +618,7 @@ class Manager(Spawner):
             )
 
             put_html(f'<h2 style="margin:6px 0;">'
-                     f'Manager {self._config.id}</h2>')
+                     f'DataManager {self._config.id}</h2>')
 
             put_row(
                 [
