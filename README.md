@@ -12,7 +12,7 @@ XSpawner provides the following key features:
 - **🌐 Simple Lifecycle Management**: Manage service creation, startup, and shutdown through dependency relationships.
 - **⚡ Asynchronous Programming**: Powered by Tornado's battle-tested coroutines for high-performance asynchronous processing.
 - **🔒 Security Enhancement**: Native support for SSL/TLS certificates to ensure secure communication.
-- **🗄️ Database Support**: Powered by Tortoise ORM, supports SQLite, MySQL, and PostgreSQL, with built-in database backup and cleanup features.
+- **🗄️ Database Support**: Tortoise ORM supports SQLite, MySQL, and PostgreSQL. The deployment backup script copies the SQLite cluster database and plugin files to the host.
 
 ## Use Cases
 
@@ -33,13 +33,15 @@ The image uses the Ubuntu 20.04 base system and Ubuntu's default Python 3.8.
 ```bash
 chmod +x deploy/*.sh
 ./deploy/build.sh
-./deploy/cluster.sh example-com example.com 8000
+./deploy/cluster.sh default example.com 8000
 
 # 在线备份 / 删除集群
-./deploy/backup.sh example-com
-./deploy/remove.sh example-com          # 保留数据卷
-./deploy/remove.sh example-com --purge  # 同时删除数据卷和插件卷
+./deploy/backup.sh default
+./deploy/remove.sh default          # 保留数据卷和插件卷
+./deploy/remove.sh default --purge  # 同时删除数据卷和插件卷
 ```
+
+Cluster names match `[a-z0-9_]+`. The Caddy example exposes the administrator at `https://example.com/default/admin/`. For direct HTTP, deploy with `XSPAWNER_SSL=false` and open `http://example.com:8000/`.
 
 The image can be distributed through your own registry instead of being rebuilt on every host:
 
@@ -51,7 +53,7 @@ The image can be distributed through your own registry instead of being rebuilt 
 # or let cluster.sh pull it (XSPAWNER_PULL=always pulls on every deploy)
 XSPAWNER_IMAGE=registry.example.com/my-ns/xspawner:1.2.3 \
 XSPAWNER_PULL=true \
-    ./deploy/cluster.sh example-com example.com 8000
+    ./deploy/cluster.sh default example.com 8000
 ```
 
 `push.sh` supports multiple tags, `--all-tags`, automatic `docker login` via `XSPAWNER_REGISTRY_USER` / `XSPAWNER_REGISTRY_PASSWORD` (`_FILE`), and `XSPAWNER_PUSH=true ./deploy/build.sh` builds and pushes in one step. Registry addresses must be lowercase and namespaced, and pull by digest (`@sha256:...`) is supported.

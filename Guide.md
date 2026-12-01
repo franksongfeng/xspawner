@@ -12,7 +12,7 @@ XSpawner 提供了以下关键特性：
 - **📦 类即服务（Class as a Service, CaaS）**：每个服务都被封装为一个独立的类，便于复用和管理。
 - **🌐 简单的生命周期管理**：通过依赖关系管理服务的创建、启动和停止等生命周期操作。
 - **⚡ 异步编程**：基于 Tornado 久经考验的协程能力，提供高性能的异步处理。
-- **🗄️ 数据库支持**：基于 Tortoise ORM，支持 SQLite、MySQL 和 PostgreSQL，并内置数据库备份与清理功能。
+- **🗄️ 数据库支持**：Tortoise ORM 支持 SQLite、MySQL 和 PostgreSQL。部署脚本可将集群的 SQLite 数据库和插件备份到宿主机。
 - **🔒 安全增强**：原生支持 SSL/TLS 证书，保障通信安全。
 
 ------
@@ -37,7 +37,7 @@ XSpawner 的项目结构清晰，采用模块化设计：
 - **示例代码**（`demo/`）覆盖多种使用场景，便于快速上手。
 - **部署脚本**（`deploy/*.sh`）负责容器集群的构建、镜像推送与拉取、部署、备份和删除。操作方式见 [容器部署指南](DOCKER.md)。
 
-插件的 `static/` 子目录会通过 `GET /static/<path>` 直接暴露（例如 `plugins/foo/static/logo.png` → `/static/logo.png`）；经 Caddy 部署时对外地址是 `/services/<id>/static/<path>`，页面里请使用相对路径（如 `static/logo.png`）。该目录公开可读，不要放密钥等敏感文件。
+插件的 `static/` 子目录会通过 `GET /static/<path>` 直接暴露（例如 `plugins/foo/static/logo.png` → `/static/logo.png`）；经 Caddy 部署时对外地址是 `/<cluster>/<id>/static/<path>`，页面里请使用相对路径（如 `static/logo.png`）。该目录公开可读，不要放密钥等敏感文件。
 
 主程序包内部按功能划分了多个子目录和模块。
 

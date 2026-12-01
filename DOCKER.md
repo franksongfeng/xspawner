@@ -7,18 +7,17 @@
 ```
 宿主机
 ├── xspawner-caddy                     可选：共享 TLS / 反向代理
-├── xspawner-example_com-admin         example.com 集群
+├── xspawner-default-admin             default 集群
 │   └── 根 administrator + 全部普通服务 / 子 administrator
-├── xspawner-10_0_0_5-admin            10.0.0.5 集群
 └── ...
 ```
 
 - **一个集群 = 一个容器**。根 administrator 和它管理的所有服务都在同一个容器内，由容器里的 systemd 管理。根 administrator 对子服务采取“静态停止绑定 + 运行时启动编排”的管理方式。
-- **所有集群共用同一个镜像**。镜像里不写入域名、端口等集群参数；这些参数在 `docker run` 时通过环境变量传入。
+- **所有集群共用同一个镜像**。镜像里不写入域名、集群名、根服务名、端口等集群参数；这些参数在 `docker run` 时通过环境变量传入。
 - 全部用 `docker build` / `docker run` 完成，不使用 Docker Compose。
 - 基础系统固定为 **Ubuntu 20.04**，Python 使用 Ubuntu 默认的 **Python 3.8**。
 - 集群之间通过独立的容器名、数据卷和插件卷隔离。
-- Caddy 是独立容器，可选；启用时通过 Admin API 把 `/<cluster>/<id>/` 及其子路径路由到对应服务。
+- Caddy 可由仓库脚本启动为独立容器，也可使用宿主机已有的 Caddy。启用代理时，服务通过 Admin API 注册 `/<cluster>/<id>/` 及其子路径。
 
 镜像内包含：Ubuntu 20.04、Python 3.8、systemd、sqlite3、curl。不包含 Docker CLI，也不需要挂载 `/var/run/docker.sock`。
 
@@ -37,15 +36,15 @@
 | `deploy/caddy.sh` | 启动共享 Caddy 容器（可选） |
 | `deploy/sync-caddy.sh` | reload Caddy，并重启已有集群容器以恢复动态路由 |
 | `deploy/backup.sh` | 在线备份集群 SQLite 数据库和插件目录，并复制到宿主机 |
-| `deploy/remove.sh` | 删除集群容器和 Caddy 站点；`--purge` 同时删除数据卷 |
+| `deploy/remove.sh` | 删除集群容器及站点关联；`--purge` 同时删除数据卷、插件卷及可选的证书卷 |
 | `deploy/Caddyfile` | Caddy 主配置，导入 `deploy/caddy-sites/*.caddy` |
-| `deploy/caddy-sites/*.caddy` | 每个集群的站点块 |
+| `deploy/caddy-sites/*.caddy` | 按域名共享的站点块 |
 
 从宿主机使用 `deploy/*.sh` 和 `docker` 命令管理集群。容器内由 systemd 通过 `python -m xspawner` 启动服务进程，`xspawner/service.py` 提供生成单元和管理服务的内部函数。
 
 ## 3. 快速开始（单集群）
 
-前置条件：Docker Engine 20.10+；启用 Caddy 时宿主机 80/443 必须空闲，所有集群的 root 端口不能重复，普通服务端口也要避免冲突。
+前置条件为 Docker Engine 20.10+。首次启动仓库托管的 Caddy 时，宿主机 80、443 和 2019 端口须空闲。各集群的根服务和子服务监听端口也须避免冲突。
 
 ```bash
 chmod +x deploy/*.sh
@@ -53,8 +52,8 @@ chmod +x deploy/*.sh
 # 1) 构建一次通用镜像
 ./deploy/build.sh
 
-# 2) 部署 example.com 集群
-./deploy/cluster.sh example_com example.com 8000
+# 2) 在 example.com 上部署 default 集群
+./deploy/cluster.sh default example.com 8000
 ```
 
 > 如果镜像已经发布到镜像仓库，可以跳过构建，用 `./deploy/pull.sh <registry>/<namespace>/xspawner:<tag>` 拉到本机再部署，见第 4 节。
@@ -62,24 +61,24 @@ chmod +x deploy/*.sh
 访问：
 
 ```
-https://example.com/example_com/admin/
+https://example.com/default/admin/
 ```
 
 `deploy/caddy-sites/@example.com.caddy` 默认使用 `tls internal`（Caddy 内部 CA），浏览器需要信任该 CA。生产环境可配置 `tls <cert> <key>`，或交给 Caddy 自动申请证书。
 
-实际等价于：
+xspawner 容器的构建与启动参数如下。
 
 ```bash
-docker build --pull -t xspawner:latest .
+./deploy/build.sh
 
-docker run -d --name xspawner-example_com-admin \
+docker run -d --name xspawner-default-admin \
     --label xspawner.managed=true \
-    --label xspawner.cluster=example_com \
+    --label xspawner.cluster=default \
     --label xspawner.role=root \
     --network host --privileged --cgroupns=host \
     --stop-signal SIGRTMIN+3 --stop-timeout 30 --restart unless-stopped \
     --tmpfs /run --tmpfs /run/lock --tmpfs /tmp \
-    -e XSPAWNER_CLUSTER=example_com \
+    -e XSPAWNER_CLUSTER=default \
     -e XSPAWNER_ID=admin \
     -e XSPAWNER_PLUGIN=administrator \
     -e XSPAWNER_HOST=example.com \
@@ -89,8 +88,8 @@ docker run -d --name xspawner-example_com-admin \
     -e XSPAWNER_LOG=true \
     -e XSPAWNER_SEVERITY=info \
     -e XSPAWNER_DATA_DIR=/data \
-    -v xspawner-example_com-plugins:/opt/xspawner/xspawner/plugins \
-    -v xspawner-example_com-data:/data \
+    -v xspawner-default-plugins:/opt/xspawner/xspawner/plugins \
+    -v xspawner-default-data:/data \
     xspawner:latest
 ```
 
@@ -102,7 +101,7 @@ docker run -d --name xspawner-example_com-admin \
 
 ```bash
 XSPAWNER_MANAGE_CADDY=false \
-    ./deploy/cluster.sh example_com example.com 8000
+    ./deploy/cluster.sh default example.com 8000
 ```
 
 前提：
@@ -115,7 +114,7 @@ XSPAWNER_MANAGE_CADDY=false \
 
 ```bash
 systemctl reload caddy
-docker restart xspawner-example_com-admin
+docker restart xspawner-default-admin
 ```
 
 ### 国内网络 / Docker Hub 不可达
@@ -133,7 +132,7 @@ sudo systemctl daemon-reload
 sudo systemctl restart docker
 ```
 
-> 一个可用的加速器地址：https://vt6e27zj.mirror.aliyuncs.com
+> 请使用镜像加速器服务为你的账号提供的地址。
 
 拉取基础镜像：
 
@@ -187,17 +186,17 @@ xspawner    latest    ...
 ./deploy/build.sh
 
 # 显式给仓库和标签
-./deploy/push.sh registry.cn-hangzhou.aliyuncs.com/my-ns/xspawner 1.2.3 latest
+./deploy/push.sh registry.example.com/my-ns/xspawner 1.2.3 latest
 
 # 或者用环境变量固定仓库，位置参数只当标签
-export XSPAWNER_REPO=registry.cn-hangzhou.aliyuncs.com/my-ns/xspawner
+export XSPAWNER_REPO=registry.example.com/my-ns/xspawner
 ./deploy/push.sh 1.2.3
 ```
 
 推送前需要登录。交互式登录最省事，密码不会进 shell 历史：
 
 ```bash
-docker login registry.cn-hangzhou.aliyuncs.com
+docker login registry.example.com
 ```
 
 CI 里可以交给脚本自动登录：
@@ -205,7 +204,7 @@ CI 里可以交给脚本自动登录：
 ```bash
 XSPAWNER_REGISTRY_USER=my-name \
 XSPAWNER_REGISTRY_PASSWORD="$ACR_TOKEN" \
-./deploy/push.sh registry.cn-hangzhou.aliyuncs.com/my-ns/xspawner 1.2.3
+./deploy/push.sh registry.example.com/my-ns/xspawner 1.2.3
 ```
 
 密码不想放进环境变量时改用文件（脚本会去掉文件末尾的换行和 CR）：
@@ -213,14 +212,14 @@ XSPAWNER_REGISTRY_PASSWORD="$ACR_TOKEN" \
 ```bash
 XSPAWNER_REGISTRY_USER=my-name \
 XSPAWNER_REGISTRY_PASSWORD_FILE=/run/secrets/acr-password \
-./deploy/push.sh registry.cn-hangzhou.aliyuncs.com/my-ns/xspawner 1.2.3
+./deploy/push.sh registry.example.com/my-ns/xspawner 1.2.3
 ```
 
 构建完直接推送：
 
 ```bash
 XSPAWNER_PUSH=true \
-XSPAWNER_REPO=registry.cn-hangzhou.aliyuncs.com/my-ns/xspawner \
+XSPAWNER_REPO=registry.example.com/my-ns/xspawner \
 XSPAWNER_TAG=1.2.3 \
 ./deploy/build.sh
 ```
@@ -228,7 +227,7 @@ XSPAWNER_TAG=1.2.3 \
 推送某仓库下的全部标签：
 
 ```bash
-./deploy/push.sh registry.cn-hangzhou.aliyuncs.com/my-ns/xspawner --all-tags
+./deploy/push.sh registry.example.com/my-ns/xspawner --all-tags
 ```
 
 推送成功后会打印每个标签的 `digest` 和对应的拉取命令。本地 `xspawner:latest` 不会被改名，只是额外打上了仓库标签。
@@ -237,16 +236,16 @@ XSPAWNER_TAG=1.2.3 \
 
 ```bash
 # 拉取并同时打上 xspawner:latest（默认行为）
-./deploy/pull.sh registry.cn-hangzhou.aliyuncs.com/my-ns/xspawner:1.2.3
+./deploy/pull.sh registry.example.com/my-ns/xspawner:1.2.3
 
 # 只拉取，不改本地标签
-./deploy/pull.sh registry.cn-hangzhou.aliyuncs.com/my-ns/xspawner:1.2.3 --no-retag
+./deploy/pull.sh registry.example.com/my-ns/xspawner:1.2.3 --no-retag
 
-# 按摘要拉取：标签以后被覆盖也不会拉错版本
-./deploy/pull.sh registry.cn-hangzhou.aliyuncs.com/my-ns/xspawner@sha256:<64位>
+# 按摘要拉取，先将 IMAGE_DIGEST_HEX 设为 sha256: 后的 64 位十六进制值
+./deploy/pull.sh "registry.example.com/my-ns/xspawner@sha256:${IMAGE_DIGEST_HEX}"
 
 # 存成另一个本地名
-XSPAWNER_IMAGE=xspawner:1.2.3 ./deploy/pull.sh registry.cn-hangzhou.aliyuncs.com/my-ns/xspawner:1.2.3
+XSPAWNER_IMAGE=xspawner:1.2.3 ./deploy/pull.sh registry.example.com/my-ns/xspawner:1.2.3
 ```
 
 `pull.sh` 会核对拉取到的摘要与请求的摘要一致，并输出 image id。默认把拉下来的镜像重命名为 `xspawner:latest`，之后直接 `./deploy/cluster.sh ...` 即可。
@@ -255,14 +254,14 @@ XSPAWNER_IMAGE=xspawner:1.2.3 ./deploy/pull.sh registry.cn-hangzhou.aliyuncs.com
 
 ```bash
 # 本地没有该镜像时从仓库拉取
-XSPAWNER_IMAGE=registry.cn-hangzhou.aliyuncs.com/my-ns/xspawner:1.2.3 \
+XSPAWNER_IMAGE=registry.example.com/my-ns/xspawner:1.2.3 \
 XSPAWNER_PULL=true \
-./deploy/cluster.sh example_com example.com 8000
+./deploy/cluster.sh default example.com 8000
 
 # 每次部署都拉取，用于仓库里镜像已更新的滚动升级
-XSPAWNER_IMAGE=registry.cn-hangzhou.aliyuncs.com/my-ns/xspawner:1.2.3 \
+XSPAWNER_IMAGE=registry.example.com/my-ns/xspawner:1.2.3 \
 XSPAWNER_PULL=always \
-./deploy/cluster.sh example_com example.com 8000
+./deploy/cluster.sh default example.com 8000
 ```
 
 `XSPAWNER_PULL` 的三种取值：
@@ -279,8 +278,7 @@ XSPAWNER_PULL=always \
 
 | 仓库 | 地址写法 | 说明 |
 |---|---|---|
-| 阿里云 ACR（个人版） | `registry.cn-hangzhou.aliyuncs.com/<命名空间>/xspawner` | 先在控制台创建命名空间 |
-| 阿里云 ACR（企业版） | `<实例名>-<地域>.cr.aliyuncs.com/<命名空间>/xspawner` | 使用企业版实例的访问域名 |
+| 阿里云 ACR | `<实例访问域名>/<命名空间>/xspawner` | 使用实例控制台显示的仓库地址 |
 | Docker Hub | `docker.io/<用户名>/xspawner` 或 `<用户名>/xspawner` | 不写 registry 时自动按 Docker Hub 处理 |
 | 自建 registry（HTTPS） | `registry.example.com/<命名空间>/xspawner` | 证书需被宿主机 Docker 信任 |
 | 自建 registry（HTTP） | `192.0.2.10:5000/<命名空间>/xspawner` | 需要在 daemon.json 配置 `insecure-registries` |
@@ -345,7 +343,7 @@ sudo systemctl restart docker
 ## 6. 不使用 Caddy / 直接暴露端口
 
 ```bash
-XSPAWNER_SSL=false ./deploy/cluster.sh example_com example.com 8000
+XSPAWNER_SSL=false ./deploy/cluster.sh default example.com 8000
 ```
 
 此时不启动共享 Caddy，服务直接监听该端口，UI 位于根路径：
@@ -362,19 +360,26 @@ http://example.com:8000/
 
 | 变量 | 默认值 | 说明 |
 |---|---|---|
-| `XSPAWNER_CLUSTER` | `default` | 集群标识，匹配 `[a-z0-9_]+`，用于容器、卷、数据库和日志命名 |
+| `XSPAWNER_CLUSTER` | `default` | 集群标识，匹配 `[a-z0-9_]+`，用于容器、卷、数据库和日志命名。使用 `cluster.sh` 时由第一个位置参数指定 |
 | `XSPAWNER_ID` | `admin` | 根 administrator 实例标识 |
 | `XSPAWNER_PLUGIN` | `administrator` | 根实例插件 |
 | `XSPAWNER_HOST` | `127.0.0.1` | 对外域名或 IP |
 | `XSPAWNER_PORT` | `8000` | 根 administrator 监听端口 |
 | `XSPAWNER_ACCESS` | `0.0.0.0` | 服务监听地址；cluster.sh 启用 Caddy 时默认传 `127.0.0.1` |
 | `XSPAWNER_SSL` | `false` | 是否启用 TLS；`true` 且无证书时走 Caddy |
+| `XSPAWNER_MANAGE_CADDY` | `true` | 仅供 `cluster.sh` 使用。设为 `false` 时由已有 Caddy 提供代理 |
 | `XSPAWNER_LOG` | `false` | 是否启用日志 |
 | `XSPAWNER_SEVERITY` | `info` | 日志级别 |
 | `XSPAWNER_DATA_DIR` | `/data` | 数据库、日志、备份所在目录 |
 | `XSPAWNER_LIBS` | 空 | 启动时额外安装的 pip 包，逗号分隔 |
 | `XSPAWNER_ADDITIONAL` | 空 | 原样传给根 administrator 的附加字符串 |
-| `XSPAWNER_CERTFILE/KEYFILE` | 空 | 直接使用证书文件时的容器内路径 |
+| `XSPAWNER_PARENT` | 空 | 直接用 `docker run` 启动时可指定上级实例 URL |
+| `XSPAWNER_CERTFILE` / `XSPAWNER_KEYFILE` | 空 | 直接用 `docker run` 启动时传入的一对证书和私钥路径，需自行挂载文件 |
+
+以下选项由 Python 服务进程读取。当前容器入口脚本未将它们传入 systemd 服务环境，仅在 `cluster.sh` 或 `docker run` 中设置这些变量时，服务仍使用下表中的默认值。
+
+| 变量 | 默认值 | 说明 |
+|---|---|---|
 | `XSPAWNER_CHILD_REAP_INTERVAL` | `60` | administrator 子服务巡检间隔（秒）；`0` 关闭巡检 |
 | `XSPAWNER_CHILD_DEAD_THRESHOLD` | `3` | 连续探测失败多少次后自动清理该子服务 |
 | `XSPAWNER_CHILD_PROBE_TIMEOUT` | `5` | 单次探测 `/get_info` 的超时（秒） |
@@ -391,7 +396,7 @@ http://example.com:8000/
 | `XSPAWNER_IMAGE` | `xspawner:latest` | 本地镜像名；`XSPAWNER_PULL` 打开时需为仓库引用 |
 | `XSPAWNER_PULL` | `false` | `true`：本地无镜像时从仓库拉取；`always`：每次部署都拉取 |
 | `XSPAWNER_REPO` | 空 | 镜像仓库地址，供 `push.sh` / `pull.sh` 默认使用 |
-| `XSPAWNER_TAG` | 空 | 推送/拉取标签，省略时用本地镜像标签，再退回 `latest` |
+| `XSPAWNER_TAG` | 空 | 推送时回退到本地镜像标签；拉取时回退到 `latest` |
 | `XSPAWNER_PUSH` | `false` | `build.sh` 构建完成后自动推送，需要同时设置 `XSPAWNER_REPO` |
 | `XSPAWNER_REGISTRY_USER` | 空 | 仓库用户名；设置后 `push.sh` / `pull.sh` 自动 `docker login` |
 | `XSPAWNER_REGISTRY_PASSWORD` | 空 | 仓库密码或访问令牌 |
@@ -404,28 +409,28 @@ http://example.com:8000/
 |---|---|---|
 | `xspawner-<cluster>-data` | `/data` | SQLite 数据库、日志、备份 |
 | `xspawner-<cluster>-plugins` | `/opt/xspawner/xspawner/plugins` | 上传/安装的插件 |
-| `xspawner-<cluster>-certs`（可选） | `/opt/xspawner/certs` | 自有证书 |
+| `xspawner-<cluster>-certs`（手动挂载时可选） | `/opt/xspawner/certs` | 自有证书 |
 
-SQLite 数据库文件名为 `/data/<cluster>.db`，例如 `xspawner-com` 集群使用 `/data/xspawner-com.db`；日志文件为 `/data/<cluster>.log`。
+SQLite 数据库和日志分别位于 `/data/<cluster>.db` 和 `/data/<cluster>.log`。例如，`default` 集群使用 `/data/default.db` 和 `/data/default.log`。
 
 命名卷第一次挂载时会由镜像内容初始化插件目录。如果改成 bind mount，需要先把镜像里的 `xspawner/plugins` 复制到宿主机目录。镜像升级后，已存在的插件卷不会自动覆盖内置插件；需要更新内置插件时应备份后重建插件卷。
 
 在线备份 SQLite 和插件目录（推荐，运行中也可用）：
 
 ```bash
-./deploy/backup.sh example_com
-./deploy/backup.sh example_com ./backups
+./deploy/backup.sh default
+./deploy/backup.sh default ./backups
 ```
 
 `deploy/backup.sh` 在容器内用 `sqlite3` 的 `.backup` 做一致性备份，并打包插件目录，再把两个文件复制到宿主机的 `backups/` 目录。备份文件同时保留在数据卷的 `/data/backups/` 中。
 
-冷备整个数据卷（容器停止时更安全；插件卷需要另外打包）：
+冷备整个数据卷前请先停止集群容器，完成后再启动。插件卷需另行打包。
 
 ```bash
 docker run --rm \
-    -v xspawner-example_com-data:/data \
+    -v xspawner-default-data:/data \
     -v "$PWD":/backup \
-    alpine tar czf "/backup/xspawner-example_com-$(date +%F).tgz" -C /data .
+    alpine tar czf "/backup/xspawner-default-$(date +%F).tgz" -C /data .
 ```
 
 ## 9. 运维
@@ -435,36 +440,35 @@ docker run --rm \
 docker ps --filter label=xspawner.managed=true
 
 # 查看容器/PID 1
-docker logs -f xspawner-example_com-admin
-docker exec xspawner-example_com-admin ps -p 1 -o comm=
+docker logs -f xspawner-default-admin
+docker exec xspawner-default-admin ps -p 1 -o comm=
 
-# 进入容器并管理 systemd 服务（unit 名就是服务 id）
-docker exec -it xspawner-example_com-admin bash
-systemctl status admin
-systemctl list-units --type=service
+# 根服务的 unit 名为 <cluster>-<id>.service
+docker exec xspawner-default-admin systemctl status default-admin.service --no-pager
+docker exec xspawner-default-admin systemctl list-units --type=service
 
 # 重启单个集群（保留卷）
-docker restart xspawner-example_com-admin
+docker restart xspawner-default-admin
 
 # 更新镜像后重建集群（数据卷保留）
 ./deploy/build.sh
-./deploy/cluster.sh example_com example.com 8000
+./deploy/cluster.sh default example.com 8000
 
 # 推送镜像到仓库 / 从仓库拉取镜像
-./deploy/push.sh registry.cn-hangzhou.aliyuncs.com/my-ns/xspawner 1.2.3
-./deploy/pull.sh registry.cn-hangzhou.aliyuncs.com/my-ns/xspawner:1.2.3
+./deploy/push.sh registry.example.com/my-ns/xspawner 1.2.3
+./deploy/pull.sh registry.example.com/my-ns/xspawner:1.2.3
 
 # 查看镜像摘要（推送/拉取时都会打印，也可事后查询）
-docker image inspect --format '{{json .RepoDigests}}' registry.cn-hangzhou.aliyuncs.com/my-ns/xspawner:1.2.3
+docker image inspect --format '{{json .RepoDigests}}' registry.example.com/my-ns/xspawner:1.2.3
 
 # 删除集群（默认保留数据卷和插件卷）
-./deploy/remove.sh example_com
+./deploy/remove.sh default
 
 # 删除集群并清除数据卷/插件卷（不可恢复，先备份）
-./deploy/remove.sh example_com --purge
+./deploy/remove.sh default --purge
 
 # 只停容器、保留卷
-docker stop xspawner-example_com-admin
+docker stop xspawner-default-admin
 ```
 
 ### 子服务热升级（systemd socket activation）
@@ -476,10 +480,10 @@ docker stop xspawner-example_com-admin
 # 2) 触发热升级
 curl -sS -X POST -H 'Content-Type: application/json' \
     -d '{"id":"hello"}' http://127.0.0.1:8000/upgrade_child
-# => {"id":"hello","pid":123,"addr":"http://localhost:8935"}
+# => {"id":"hello","pid":123,"addr":"http://127.0.0.1:8935"}
 ```
 
-- 旧进程收到 SIGTERM 后停止 accept，等待 `XSPAWNER_SHUTDOWN_GRACE`（默认 2 秒）排空在途请求后退出；长请求可调大（需小于 unit 的 `TimeoutStopSec=30`）。
+- 旧进程收到 SIGTERM 后停止接收新连接，默认最多等待 2 秒让在途请求完成。通过 systemd 服务环境设置 `XSPAWNER_SHUTDOWN_GRACE` 时，等待时长需小于服务单元的 `TimeoutStopSec=30`。
 - 接口会等到新进程 PID 接管后才返回，不会把仍在排空的旧进程 PID 当成成功。
 - 新建服务会自动生成 `<cluster>-<id>.socket`。
 - 确认端口归属：`ss -ltnp | grep :8935` 应同时看到 systemd（PID 1）和 python 进程。
@@ -490,7 +494,7 @@ curl -sS -X POST -H 'Content-Type: application/json' \
 - **不再挂载 Docker socket**：集群内的 administrator 子服务也是同一个容器里的 systemd 服务，不再需要 Docker CLI 或 `/var/run/docker.sock`。
 - **仓库凭据**：`push.sh` / `pull.sh` 只从环境变量或密码文件读取凭据，不写命令行；`docker login` 会把凭据以 base64 存进 `~/.docker/config.json`，共用机器上建议配置 credential helper，或用完执行 `docker logout <registry>`。
 - **host 网络**：所有集群共享宿主机网络，root 端口和普通服务端口都必须人工规划，不能冲突。
-- **回环监听**：启用 Caddy 时 `cluster.sh` 默认让 xspawner 服务只监听 `127.0.0.1`，外部只能经 Caddy 访问；不使用 Caddy 时才会监听 `0.0.0.0`。
-- **Caddy 单点**：所有启用 TLS 的集群共享 `xspawner-caddy`；Caddy 重启或 reload 后需要重启集群容器恢复动态路由。
+- **监听地址**：启用 Caddy 时，`cluster.sh` 默认监听 `127.0.0.1`。直接提供 HTTP 时默认监听 `0.0.0.0`。可用 `XSPAWNER_ACCESS` 覆盖。
+- **共享 Caddy**：启用 Caddy 代理的集群可共享仓库托管的 `xspawner-caddy` 或宿主机已有 Caddy。Caddy 重启或 reload 后，相关集群需要重新注册动态路由。
 - **Python 3.8 已 EOL**：Ubuntu 20.04 默认 Python 3.8 已停止安全更新，镜像固定了 3.8 上可用的依赖版本。本方案遵循 Ubuntu 20.04 + 默认 Python 的约束；新部署建议改用更新基础镜像。
 - **SQLite 单文件**：同一集群共享 `/data/<cluster>.db`；不同集群的数据卷相互隔离。

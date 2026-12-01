@@ -8,8 +8,10 @@ classDiagram
     }
 
     class Worker {
-        req_loop
+        loop
         getInstance
+        testService
+        waitService
         postJson
         postForm
         getInfo
@@ -18,20 +20,22 @@ classDiagram
     }
 
     class Spawner {
-        start_child
-        stop_child
-        test_child
-        upload_plugin
-        download_plugin
-        clean_plugin
+        _start_child
+        _upgrade_child
+        _stop_child
+        _test_child
+        _deploy_child
+        _upload_plugin
+        _download_plugin
+        _clean_plugin
     }
 
     class Administrator {
-        /
+        _
         _start_service
         _upgrade_service
         _stop_service
-        debug
+        _debug
         _view_log
     }
 
@@ -43,22 +47,22 @@ classDiagram
 
 ```
 
-- **Workerable**: 应用或者服务的基础接口
-- **Worker**: 实现了Web请求调度核心功能
-- **Spawner**: 具有了子服务管理功能，是所有插件的基类
-- **Administrator**: 子服务管理插件
+- **Workerable** 定义应用或服务的基础接口。
+- **Worker** 实现 Web 请求调度。
+- **Spawner** 提供子服务和插件管理 API。
+- **Administrator** 提供子服务管理界面，页面路由包括 `/`、`/start_service`、`/upgrade_service`、`/stop_service`、`/view_log` 和 `/debug`。
 
 ## 系统架构
 
 ```mermaid
 flowchart TD
-    s1["s1 : Manager"]
+    s1["admin（administrator）"]
 
-    a["a : Worker"]
-    s2["s2 : Manager"]
+    a["a（业务插件）"]
+    s2["s2（administrator）"]
     
-    d["d : Worker"]
-    e["e : Worker"]
+    d["d（业务插件）"]
+    e["e（业务插件）"]
 
     s1 --> a
     s1 --> s2
@@ -67,27 +71,23 @@ flowchart TD
     s2 --> e
 ```
 
-- 一个系统是一棵树
-- 一个系统可以嵌套若干子系统（子树）
-- 每个节点都是Spawner的派生类实例
-- 一个系统的非叶子节点（Mananger）一般是起到管理作用
-- 一个系统的叶子节点（Worker）往往承载了具体的功能
-- 系统有一个统一的域名和SSL认证测策略（如果有的话）
-- 系统树同时也是依赖树，箭头反映了创建和依赖关系，下级节点由上级节点管理（创建、删除）
+- 一个集群由根 administrator 服务和它管理的子服务组成。子 administrator 服务也可以管理自己的子服务。
+- 箭头表示上级启动和停止下级服务。业务插件通常位于叶节点。
+- 启用 Caddy 后，同一域名可容纳多个集群，路由 ID 为 `<cluster>-<id>`，服务入口为 `https://<host>/<cluster>/<id>/`。
 
 ### 启停管理
 
 #### 容器内的服务进程入口
 
-根 administrator 的启动脚本和各子服务的 systemd 单元都调用 `python -m xspawner`。下列命令展示容器内根服务的启动形式：
+根 administrator 服务的启动脚本和各子服务的 systemd 单元都调用 `python -m xspawner`。下列命令展示容器内根服务的启动形式：
 
 ```bash
-/opt/venv/bin/python -u -m xspawner --id admin --plugin administrator --host localhost --port 8000 --access 0.0.0.0 --log --severity info
+XSPAWNER_CLUSTER=default /opt/venv/bin/python -u -m xspawner --id admin --plugin administrator --host localhost --port 8000 --access 0.0.0.0 --log --severity info
 ```
 
 #### 服务管理
 
-集群以容器为单位部署和运维；容器内仍由 systemd 管理各服务实例（unit 名就是服务 id）。
+每个集群运行在独立容器内。容器内由 systemd 管理服务，实例对应的单元名为 `<cluster>-<id>.service` 和 `<cluster>-<id>.socket`。
 
 | 操作 | 命令 |
 | --- | --- |
@@ -96,17 +96,18 @@ flowchart TD
 | 删除集群（保留卷） | `./deploy/remove.sh <cluster>` |
 | 删除集群并清除卷 | `./deploy/remove.sh <cluster> --purge` |
 | 重启集群 | `docker restart xspawner-<cluster>-admin` |
-| 查看容器内 unit | `docker exec -it xspawner-<cluster>-admin systemctl status <id>` |
-| 新增 / 移除 Caddy 站点 | 编辑 `deploy/caddy-sites/<cluster>.caddy` 后执行 `./deploy/sync-caddy.sh` |
+| 查看容器内单元 | `docker exec xspawner-<cluster>-admin systemctl status <cluster>-<id>.service --no-pager` |
+| 修改共享 Caddy 的域名站点 | 编辑 `deploy/caddy-sites/@<host>.caddy` 后执行 `./deploy/sync-caddy.sh` |
 
 完整的容器模型、卷、备份与运维说明见 [容器部署指南](../../DOCKER.md)。
 
 ##### 参数
 
-容器部署不读取本地配置文件；集群与根 administrator 的参数全部在 `docker run` 时通过环境变量传入，详见 `DOCKER.md` 的“环境变量”一节。环境变量与逻辑参数的对应关系如下：
+应用容器从启动环境读取集群和根 administrator 服务的配置。下表列出 `docker run` 可传入的变量，脚本使用方式见[容器部署指南](../../DOCKER.md)。
 
 | 参数 | 环境变量 |
 | --- | --- |
+| 集群名称 | `XSPAWNER_CLUSTER`，默认 `default`，匹配 `[a-z0-9_]+` |
 | `id` | `XSPAWNER_ID` |
 | `plugin` | `XSPAWNER_PLUGIN` |
 | `host` | `XSPAWNER_HOST` |
@@ -117,415 +118,64 @@ flowchart TD
 | `ssl` / `certfile` / `keyfile` | `XSPAWNER_SSL` / `XSPAWNER_CERTFILE` / `XSPAWNER_KEYFILE` |
 | `additional` | `XSPAWNER_ADDITIONAL` |
 
-参数 id 的解释：
+- `id` 是服务实例标识，`plugin` 是插件名称。
+- `host` 是对外域名或 IP，`port` 是服务监听端口。
+- `access` 是服务绑定的监听地址。`0.0.0.0` 监听所有 IPv4 接口，`127.0.0.1` 只监听回环接口。
+- `parent` 是启动当前服务的上级实例地址。
+- `log` 控制是否记录日志，`severity` 指定日志级别。
+- `ssl` 启用 HTTPS。手动部署时，若同时传入 `certfile` 和 `keyfile`，服务在其监听端口处理 TLS。证书和私钥参数均为空时，由 Caddy 终止 TLS，服务在本地提供 HTTP。
 
-> 服务实例的名称
-
-参数 plugin 的解释：
-
-> 服务的python包的名称
-
-参数 host 的解释：
-
-> 服务主机的对外名称（域名或IP地址）
-
-参数 port 的解释：
-
-> 服务的监听端口
-
-参数 access 的解释：
-
-> 服务的访问来源（0.0.0.0代表所有来源）
-
-参数 parent 的解释：
-
-> 服务的上级节点（服务的创建者）
-
-参数 log severity 的解释：
-
-> 服务运行是否打印日志，（如果打印日志）日志的打印门槛。
-
-参数 ssl certfile keyfile 的解释：
-
-> 参数 ssl 表明服务是否支持SSL安全认证。
->
-> 公钥和私钥证书文件的路径通过参数certfile和keyfile指定。
->
-> ssl/certfile/keyfile的不同设置决定了web服务的不同形式：不同的访问地址，以及是否使用caddy代理。
->
-> | ssl  | certfile | keyfile | access    | host | 意义                                                         | （外部）访问地址       | 本机访问地址           |
-> | ---- | -------- | ------- | --------- | ---- | ------------------------------------------------------------ | ---------------------- | ---------------------- |
-> | 假   | 空       | 空      | 0.0.0.0   | IP   | 局域网HTTP服务                                               | http://IP:PORT         | http://127.0.0.1:PORT  |
-> | 真   | 真       | 真      | 0.0.0.0   | IP   | 局域网HTTPS服务（专有证书）                                  | https://IP:PORT        | https://127.0.0.1:PORT |
-> | 真   | 空       | 空      | 127.0.0.1 | DN   | 广域网HTTPS服务<br />（caddy申请免费证书并反向代理服务路由） | https://DN/CLUSTER/ID/ | http://127.0.0.1:PORT  |
->
-> 自有证书一般存放在
->
-> ```
-> /etc/ssl/certs/
-> /etc/ssl/private/
-> ```
->
-> Caddy支持自动向Let's Encript 申请免费证书，分发的免费证书的存储路径可能如下
->
-> ```
-> /var/lib/caddy/.local/share/caddy/certificates/acme-v02.api.letsencrypt.org-directory/{DN}/
-> ```
->
-> Caddy的一个最简配置模板（在真实域名 + 公网可达场景下）
->
-> ```apl
-> {
->  admin 127.0.0.1:2019
-> }
-> 
-> {DN} {
->  # tls <certfile> <keyfile>
->  root * /usr/share/caddy
->  file_server
-> }
-> ```
->
-> 屏蔽 tls 行, 即由 Caddy 全自动申请证书
-
-**Caddy 重启或 reload 后，必须重启一次 xspawner 服务**，因为动态注入的 `/<cluster>/<id>/*` 路由会丢失。Caddy 统一用 systemd 管理，不要用 `caddy start` 手工启动，避免出现两套 Caddy 配置。
+| 部署方式 | 示例入口 | 本地后端 |
+| --- | --- | --- |
+| 直接提供 HTTP | `http://192.0.2.10:8000/` | `http://127.0.0.1:8000/` |
+| 手动配置证书，直接提供 HTTPS | `https://example.com:8000/` | HTTPS 端口 8000 |
+| 由 Caddy 提供 HTTPS | `https://example.com/default/admin/` | `http://127.0.0.1:8000/` |
 
 ### 容器部署
 
-> 注意：实际部署以仓库根目录的 `Dockerfile`、
-> `deploy/build.sh`、`deploy/cluster.sh` 和 `DOCKER.md` 为准：
-> 一个 administrator 服务集群运行在一个容器中，容器内用 systemd 管理
-> 根 administrator 及其全部子服务；所有集群复用同一个镜像，集群参数通过
-> 运行时环境变量传入，不依赖 Docker Compose。基础系统为 Ubuntu 20.04，
-> Python 使用 Ubuntu 默认的 3.8。
+[Dockerfile](../../Dockerfile) 构建应用镜像。[入口脚本](../../docker/entrypoint.sh) 生成根服务的 systemd 单元，然后让 systemd 作为容器的 PID 1 运行。启用代理时，多个集群可共用独立的 Caddy 容器或宿主机已有的 Caddy。完整命令、站点配置和卷的使用方式见[容器部署指南](../../DOCKER.md)。
 
-服务集群推荐采用容器化部署。把Caddy 拆成共享的独立容器，xspawner 容器只跑业务。
-
-#### 容器配置文件
-
-Dockerfile
-
-```dockerfile
-ARG UBUNTU_TAG=20.04
-FROM ubuntu:${UBUNTU_TAG}
-
-ENV DEBIAN_FRONTEND=noninteractive \
-    PYTHONUNBUFFERED=1 \
-    TZ=Asia/Shanghai
-
-# ── 换源 ─────────────────────────────────────────────────────────────
-RUN cp /etc/apt/sources.list /etc/apt/sources.list.bak \
-    && sed -i 's/archive.ubuntu.com/mirrors.aliyun.com/g; s/security.ubuntu.com/mirrors.aliyun.com/g' /etc/apt/sources.list
-
-# ── 基础软件（移除 openssh-server）────────────────────────────────────
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    systemd \
-    systemd-sysv \
-    dbus \
-    python3 \
-    python3-pip \
-    python3-dev \
-    curl wget gnupg ca-certificates \
-    net-tools iputils-ping vim tzdata \
-    zip unzip jq openssl libssl-dev \
-    sqlite3 \
-    && ln -fs /usr/share/zoneinfo/Asia/Shanghai /etc/localtime \
-    && dpkg-reconfigure --frontend noninteractive tzdata \
-    && apt-get clean \
-    && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/* \
-    && systemctl mask --now \
-        systemd-logind.service \
-        getty.target \
-        systemd-udevd.service 2>/dev/null || true \
-    && rm -f /lib/systemd/system/sysinit.target.wants/systemd-tmpfiles-setup.service \
-    && rm -f /etc/systemd/system/getty.target.wants/getty@tty1.service \
-    && mkdir -p /run/lock /run/systemd
-
-# ── Caddy ─────────────────────────────────────────────────────────────
-RUN curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' \
-        | gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg \
-    && curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' \
-        | tee /etc/apt/sources.list.d/caddy-stable.list \
-    && apt-get update && apt-get install -y --no-install-recommends caddy \
-    && apt-get clean && rm -rf /var/lib/apt/lists/* \
-    && mkdir -p /data /config
-
-# ── Python 包 ─────────────────────────────────────────────────────────
-RUN pip3 install --no-cache-dir --upgrade pip \
-    && pip3 install --no-cache-dir \
-        tornado==6.4.1 \
-        pywebio==1.8.3 \
-        requests==2.31.0 \
-        ipaddress==1.0.23 \
-        psutil==5.9.5 \
-        tortoise-orm==0.23.0 \
-        aiomysql==0.2.0 \
-        asyncpg==0.30.0 \
-    && python3 -c "import tornado, pywebio, requests, tortoise; print('Python packages OK')"
-
-# ── 运行时默认值 ───────────────────────────────────────────────────────
-ENV HOST=example.com \
-    PORT=8000 \
-    CERTFILE=/etc/ssl/certs/example.com.crt \
-    KEYFILE=/etc/ssl/private/example.com.key \
-    SEVERITY=info
-
-# ── 目录与代码 ─────────────────────────────────────────────────────────
-RUN mkdir -p /opt/xspawner /etc/ssl/certs /etc/ssl/private /etc/caddy
-
-WORKDIR /opt/xspawner
-
-COPY ./xspawner ./xspawner
-COPY ./Caddyfile /etc/caddy/Caddyfile
-COPY ./entrypoint.sh /opt/xspawner/entrypoint.sh
-
-RUN find /opt/xspawner -type f -name "*.py" -exec chmod 644 {} \; \
-    && chmod +x /opt/xspawner/entrypoint.sh
-
-# ── 端口与健康检查（去掉 22）───────────────────────────────────────────
-EXPOSE 80 443
-
-HEALTHCHECK --interval=30s --timeout=5s --start-period=90s --retries=3 \
-    CMD curl -ksS https://127.0.0.1/ping | grep -q pong || exit 1
-
-ENTRYPOINT ["/opt/xspawner/entrypoint.sh"]
-CMD []
-```
-
-`systemd` 的设计前提是它自己**必须是 PID 1**才能正常工作。让 `entrypoint.sh` 最后 `exec /lib/systemd/systemd --system` 成为 PID 1。
-
-用 heredoc 生成 `caddy.service` 与 `xspawner.service`，并用 `multi-user.target.wants/` 下的软链替代 `systemctl enable`。
-
-`xspawner.service` 通过 `After=`/`Requires=` 保证 Caddy 先起、且 xspawner 去掉 `--ssl` 改为监听纯 HTTP 8000 由 Caddy 统一终结 TLS。
-
-运行时用 `--privileged --cgroupns=host` 让 systemd 能挂载 cgroup、管理 unit——这样 xspawner 的 `systemctl start <child>` 就能成功拉起子服务，Caddy 再通过 `proxy.py` 动态注入的 `/service/ID/\*` 路由把请求代理到子服务端口，形成"systemd 管进程、Caddy 管流量、xspawner 管编排"的完整闭环。
-
-
-
-#### 入口脚本
-
-enerpoint.sh
+在宿主机上执行以下命令部署默认集群，直接通过 HTTP 访问 8000 端口。
 
 ```bash
-#!/bin/bash
-# -*- coding: utf-8 -*-
-set -euo pipefail
-
-HOST="${HOST:-example.com}"
-PORT="${PORT:-8000}"
-ACCESS="${ACCESS:-0.0.0.0}"
-CERTFILE="${CERTFILE:-/etc/ssl/certs/example.com.crt}"
-KEYFILE="${KEYFILE:-/etc/ssl/private/example.com.key}"
-SEVERITY="${SEVERITY:-info}"
-
-# ── 1) 按需生成自签名证书 ──────────────────────────────────────────────
-if [[ ! -s "${CERTFILE}" || ! -s "${KEYFILE}" ]]; then
-    echo "[entrypoint] generating self-signed cert for ${HOST}"
-    mkdir -p "$(dirname "${CERTFILE}")" "$(dirname "${KEYFILE}")"
-    openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
-        -keyout "${KEYFILE}" -out "${CERTFILE}" \
-        -subj "/C=CN/ST=Beijing/L=Beijing/O=xspawner/CN=${HOST}" \
-        2>/dev/null
-    chmod 644 "${CERTFILE}"
-    chmod 640 "${KEYFILE}"
-else
-    echo "[entrypoint] reusing existing cert: ${CERTFILE}"
-fi
-
-# ── 2) caddy.service ──────────────────────────────────────────────────
-cat >/etc/systemd/system/caddy.service <<'EOF'
-[Unit]
-Description=Caddy Web Server
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-Type=simple
-ExecStart=/usr/bin/caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
-ExecReload=/usr/bin/caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile
-Restart=on-failure
-RestartSec=2
-LimitNOFILE=1048576
-
-[Install]
-WantedBy=multi-user.target
-EOF
-
-# ── 3) xspawner.service（纯 HTTP，TLS 由 Caddy 终止）────────────────────
-cat >/etc/systemd/system/xspawner.service <<EOF
-[Unit]
-Description=XSpawner Service
-After=caddy.service network-online.target
-Wants=caddy.service
-Requires=caddy.service
-
-[Service]
-Type=simple
-WorkingDirectory=/opt/xspawner
-ExecStart=/usr/bin/python3 -u -m xspawner \\
-    --id xspawner \\
-    --plugin administrator \\
-    --host ${HOST} \\
-    --port ${PORT} \\
-    --access ${ACCESS} \\
-    --log --severity ${SEVERITY}
-Restart=on-failure
-RestartSec=3
-
-[Install]
-WantedBy=multi-user.target
-EOF
-
-# ── 4) enable：软链到 multi-user.target.wants ─────────────────────────
-mkdir -p /etc/systemd/system/multi-user.target.wants
-ln -sf /etc/systemd/system/caddy.service       /etc/systemd/system/multi-user.target.wants/caddy.service
-ln -sf /etc/systemd/system/xspawner.service    /etc/systemd/system/multi-user.target.wants/xspawner.service
-
-# ── 5) 交给 systemd（exec 替换本进程，systemd 成为 PID 1）──────────────
-echo "[entrypoint] handing over to systemd (PID 1)"
-exec /lib/systemd/systemd --system --unit=multi-user.target
+XSPAWNER_SSL=false ./deploy/cluster.sh default 192.0.2.10 8000
 ```
 
-#### 代理配置
-
-xspawner支持使用代理软件caddy实现：自动申请域名；自动http到https重定向；反向代理路由等。
-
-caddy的安装
+验证容器内的 systemd 和根服务，再检查 HTTP 健康端点。将示例 IP 换成部署机器的地址。
 
 ```bash
-sudo curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | sudo gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
-sudo curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' | sudo tee /etc/apt/sources.list.d/caddy-stable.list
-sudo apt-get update
-sudo apt-get install -y caddy
+docker exec xspawner-default-admin ps -p 1 -o comm=
+docker exec xspawner-default-admin systemctl is-active default-admin.service default-admin.socket
+curl -fsS http://192.0.2.10:8000/ping
 ```
 
-除了caddy需要安装并运行之外，还需要配置满足：参数 ssl = True 且 certfile 和 keyfile 为空。
-
-缺省的caddy配置文件: /etc/caddy/Caddyfile
-
-```apl
-# 共享 Caddy：站点配置全部由 /etc/caddy/sites/*.caddy 提供。
-{
-    admin 127.0.0.1:2019
-}
-
-import /etc/caddy/sites/*.caddy
-```
-
-占位站点块的caddy配置文件：/etc/caddy/Caddy/sites/default.caddy
-
-```apl
-# 占位站点：保证 Caddy 启动时至少有一个站点块。
-http://xspawner.invalid {
-    respond "Not Found" 404
-}
-```
-
-一个例子站点块的caddy配置文件：/etc/caddy/Caddy/sites/xspawner.caddy
-
-```apl
-https://example.com {
-
-    # 根路径精确跳转到 default 集群的 admin 服务页面
-    redir / /default/admin/ 302
-
-    # 动态注入的 /<cluster>/<id>/* 插在这里之前
-
-    # 未匹配的路径一律 404
-    handle {
-        respond "Not Found" 404
-    }
-}
-```
-
-
-
-#### 容器启动
-
-如果采用容器化部署，容器启动的命令：
+启用 Caddy 时，使用所配置的域名和集群路径检查代理是否可用。使用 Caddy 内部 CA 时，客户端需信任该 CA。
 
 ```bash
-docker build -t xspawner:latest .
-
-docker run -d --name xspawner \
-    --privileged \
-    --cgroupns=host \
-    -p 80:80 -p 443:443 \
-    -v xspawner-cert:/etc/ssl/certs \
-    -v xspawner-key:/etc/ssl/private \
-    -v xspawner-caddy:/etc/caddy \
-    xspawner:latest
+curl -fsS https://example.com/default/admin/ping
 ```
 
-`/data` 是 Caddy 的持久化目录（虽然 `auto_https off` 后证书不落盘，但 Admin API 的自动保存、日志等可能用到，挂上更稳）。
+Caddy 重新加载站点配置后，动态路由需要重新注册。用仓库的 `deploy/sync-caddy.sh` 更新托管的 Caddy 时，脚本会重启相关集群。外部 Caddy 重新加载站点后，可手动重启相关集群。
 
-
-
-#### 运维实操
-
-##### 1. 从本地直接进容器（最常用）
+通过界面启动子服务后，可以按实际实例 ID 查看单元状态。SQLite 数据库位于持久化卷中的 `/data/default.db`。在线备份请用脚本同时导出数据库和插件。
 
 ```bash
-# 本地 → 宿主机 → 容器，一步到位
-ssh -t ops@<宿主机IP> "docker exec -it xspawner bash"
-
-# 或者先进宿主机，再按需进容器
-ssh ops@<宿主机IP>
-docker exec -it xspawner bash
+docker exec xspawner-default-admin systemctl is-active default-hello.service default-hello.socket
+./deploy/backup.sh default
 ```
 
-##### 2. Docker Context（CI 或长期运维）
+远程运维可以通过 SSH 登录部署宿主机并执行仓库脚本，也可以使用 Docker Context 查看远程容器状态。
 
 ```bash
-# 配置（一次性）
-docker context create xspawner-prod --docker "host=ssh://ops@<宿主机IP>"
-docker context use xspawner-prod
-
-# 之后所有命令都作用在远端
-docker ps
-docker exec -it xspawner bash
-docker logs -f xspawner
-docker cp xspawner:/opt/xspawner/<cluster>.db ./local-backup.db
-docker restart xspawner
-
-# 切回本地
-docker context use default
+docker context create xspawner-prod --docker 'host=ssh://ops@192.0.2.10'
+docker --context xspawner-prod ps --filter label=xspawner.managed=true
+docker --context xspawner-prod logs xspawner-default-admin
 ```
-
-
-
-### 验证清单
-
-```bash
-# 1) PID 1 是 systemd
-docker exec xspawner ps -p 1 -o comm=
-# 期望：systemd
-
-# 2) 两个业务 unit 都 active
-docker exec xspawner systemctl is-active caddy.service xspawner.service
-# 期望：active\nactive
-
-# 3) 22 端口没有监听（确认 sshd 确实没启动）
-docker exec xspawner ss -tlnp | grep :22 || echo "no sshd, as expected"
-# 期望：no sshd, as expected
-
-# 4) 对外端口正确
-docker port xspawner
-# 期望：只看到 80/tcp -> 0.0.0.0:80, 443/tcp -> 0.0.0.0:443
-
-# 5) Caddy → xspawner 链路通
-curl -k -i https://<宿主机IP>/ping
-# 期望：200 OK, body = pong
-
-# 6) 子服务能启动（走 xspawner UI 的 /start_service）
-docker exec xspawner systemctl is-active <child_id>
-# 期望：active
-```
-
-
 
 ### 未来
 - AAA：完善服务的鉴权和权限
 
 
-### 其它
+### 历史样例
+
+[systemd 状态记录](service_status.txt)和 [Caddy 路由记录](caddy_srv0.txt)来自旧版部署，记录中的单元名和路由路径仅用于回顾。

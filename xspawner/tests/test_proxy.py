@@ -27,7 +27,8 @@ class Upstream(RequestHandler):
 class ProxyTests(AsyncHTTPTestCase):
     def get_app(self):
         return Application([
-            (r"/services/([^/]+)/(.*)", ProxyHandler),
+            # Mount ProxyHandler on a test-only route.
+            (r"/_test_proxy/([^/]+)/(.*)", ProxyHandler),
             (r"/upstream", Upstream),
         ])
 
@@ -43,11 +44,11 @@ class ProxyTests(AsyncHTTPTestCase):
     def test_empty_request_bodies(self):
         for method in ("POST", "PUT", "PATCH"):
             with self.subTest(method=method):
-                response = self.fetch("/services/child/upstream", method=method, body=b"")
+                response = self.fetch("/_test_proxy/child/upstream", method=method, body=b"")
                 self.assertEqual(response.code, 200)
                 self.assertEqual(response.body, method.encode() + b":")
 
     def test_multiple_set_cookie_headers(self):
-        response = self.fetch("/services/child/upstream")
+        response = self.fetch("/_test_proxy/child/upstream")
         self.assertEqual(response.code, 200)
         self.assertEqual(response.headers.get_list("Set-Cookie"), COOKIES)

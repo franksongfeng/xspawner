@@ -8,8 +8,7 @@
 #   ./deploy/cluster.sh <cluster> <host> <root-port>
 #
 # 例:
-#   ./deploy/cluster.sh example_com example.com 8000
-#   ./deploy/cluster.sh 10_0_0_5    10.0.0.5    9000
+#   ./deploy/cluster.sh default example.com 8000
 #
 # 前置条件:
 #   Docker Engine 20.10+（无需 Compose）
