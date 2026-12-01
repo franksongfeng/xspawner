@@ -5,7 +5,7 @@ from unittest import mock
 from tornado.locks import Condition
 from tornado.queues import Queue
 
-from xspawner.xspawner import ApiHandler, XSpawner
+from xspawner.xspawner import ApiHandler, Worker
 
 
 class RequestQueueTests(unittest.IsolatedAsyncioTestCase):
@@ -30,7 +30,7 @@ class RequestQueueTests(unittest.IsolatedAsyncioTestCase):
         with mock.patch.dict(ApiHandler.path_map, {"/cancel": cancelled, "/ok": healthy}):
             failed, first_notice = self.enqueue("/cancel")
             next_result, second_notice = self.enqueue("/ok")
-            worker = asyncio.create_task(XSpawner.loop(self.server))
+            worker = asyncio.create_task(Worker.loop(self.server))
             try:
                 await asyncio.wait_for(self.server._req_queue.join(), 2)
                 self.assertIs(failed.result(), False)
@@ -55,7 +55,7 @@ class RequestQueueTests(unittest.IsolatedAsyncioTestCase):
 
         with mock.patch.dict(ApiHandler.path_map, {"/slow": slow}):
             self.enqueue("/slow")
-            worker = asyncio.create_task(XSpawner.loop(self.server))
+            worker = asyncio.create_task(Worker.loop(self.server))
             try:
                 await asyncio.wait_for(started.wait(), 2)
             finally:

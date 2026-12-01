@@ -162,7 +162,7 @@ def _normalize_package_exports(pkg_root, stem):
     """包内类只在子模块、__init__.py 未导出时，生成最小导出语句。
 
     某些历史插件包的 __init__.py 只有版本号甚至引用了不存在的模块，
-    XSpawner 在包顶层找不到 Spawner 类；这里根据子模块中的类补一条
+    Worker 在包顶层找不到 Spawner 类；这里根据子模块中的类补一条
     ``from .module import Class``，使包可以直接被加载。
     """
     candidates = _find_package_spawner_classes(pkg_root)
@@ -338,7 +338,7 @@ class ResourceHandler(tornado.web.StaticFileHandler):
 
         /static/<path>  ->  xspawner/plugins/<plugin>/static/<path>
 
-    根目录在 ``XSpawner.__init__`` 中解析为绝对路径（``os.path.abspath``），
+    根目录在 ``Worker.__init__`` 中解析为绝对路径（``os.path.abspath``），
     因此不受服务工作目录变化影响；路径穿越、目录访问由
     ``StaticFileHandler`` 自身拦截（越界 403，目录 403，缺失 404）。
 
@@ -369,7 +369,7 @@ class ApiHandler(tornado.web.RequestHandler):
 
     async def _handle(self, path, headers, body, content_type):
         """POST/GET 共用的转发+等待+回写逻辑。"""
-        gInstance = XSpawner.getInstance()
+        gInstance = Worker.getInstance()
         assert gInstance
         q = gInstance._req_queue
 
@@ -458,7 +458,7 @@ class ProxyHandler(tornado.web.RequestHandler):
     SUPPORTED_METHODS = ("GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS")
 
     async def _proxy(self, method):
-        gInstance = XSpawner.getInstance()
+        gInstance = Worker.getInstance()
         gInstance.iLog(f"ProxyHandler._proxy BEG {method} {self.path_args} use_caddy={gInstance.use_caddy()}")
         srv_id = self.path_args[0]
         rest = self.path_args[1] or ""
@@ -516,7 +516,7 @@ class ProxyHandler(tornado.web.RequestHandler):
         await self._proxy("OPTIONS")
 
 
-class XSpawnerable(object):
+class Workerable(object):
 
     def __init__(self, config: Config, **others):
         raise NotImplementedError
@@ -552,7 +552,7 @@ class XSpawnerable(object):
         raise NotImplementedError
 
 
-class XSpawner(XSpawnerable):
+class Worker(Workerable):
     _instance = None
     _logger = None
     _loop = None
@@ -1024,12 +1024,12 @@ class XSpawner(XSpawnerable):
     # 所有子类共享单例
     @classmethod
     def getInstance(cls,**kwargs):
-        if XSpawner._instance is None:
-            XSpawner._instance = cls(
+        if Worker._instance is None:
+            Worker._instance = cls(
                 **kwargs
             )
-            print("{}::getInstance XSpawner's singleton is created".format(cls.__name__))
-        return XSpawner._instance
+            print("{}::getInstance Worker's singleton is created".format(cls.__name__))
+        return Worker._instance
 
     @classmethod
     def isChildClass(cls, kls):
@@ -1144,7 +1144,7 @@ class XSpawner(XSpawnerable):
         return self.getInfo()
 
 
-class Spawner(XSpawner): # NOQA
+class Spawner(Worker): # NOQA
 
 
     @ApiHandler.route("/get_children")

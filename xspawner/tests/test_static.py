@@ -7,7 +7,7 @@
 运行：
     python -m unittest discover -s xspawner/tests -t . -v
 
-测试直接用与 ``XSpawner.__init__`` 相同的 root（``RES_DIR_TEMP.format(plugin)``
+测试直接用与 ``Worker.__init__`` 相同的 root（``RES_DIR_TEMP.format(plugin)``
 的绝对路径）挂载 ``ResourceHandler``，不启动数据库/systemd。
 若本机缺少 pycurl/asyncpg（xspawner.xspawner 无法导入），用例自动跳过。
 """
@@ -60,7 +60,7 @@ class StaticRouteTests(unittest.IsolatedAsyncioTestCase):
         # 服务目录根下的文件不在 static 子目录内，不应该被暴露
         _write(os.path.join(self.service_dir, "logo.png"), b"PNG")
 
-        # 与 XSpawner.__init__ 一致：root = 插件 static 子目录的绝对路径
+        # 与 Worker.__init__ 一致：root = 插件 static 子目录的绝对路径
         root = self.static_dir
         self.app = Application([(r"/static/(.*)", xs.ResourceHandler, {"path": root})])
         self.server = self.app.listen(0, address="127.0.0.1")

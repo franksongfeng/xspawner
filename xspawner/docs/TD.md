@@ -4,10 +4,10 @@
 
 ```mermaid
 classDiagram
-    class XSpawnerable {
+    class Workerable {
     }
 
-    class XSpawner {
+    class Worker {
         req_loop
         getInstance
         postJson
@@ -34,17 +34,17 @@ classDiagram
         log
     }
 
-    XSpawnerable <|-- XSpawner
+    Workerable <|-- Worker
     
-    XSpawner <|-- Spawner
+    Worker <|-- Spawner
 
     Spawner <|-- Administrator
 
     Spawner <|-- Manager
 ```
 
-- **XSpawnerable**: 应用或者服务的基础接口
-- **XSpawner**: 实现了Web请求调度核心功能
+- **Workerable**: 应用或者服务的基础接口
+- **Worker**: 实现了Web请求调度核心功能
 - **Spawner**: 具有了子服务管理功能，是所有插件的基类
 - **Administrator**: 子服务管理插件
 

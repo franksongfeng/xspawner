@@ -4,7 +4,7 @@ from tornado.testing import AsyncHTTPTestCase
 from tornado.web import Application, RequestHandler
 
 from xspawner.tests.test_validation import _make_config
-from xspawner.xspawner import ProxyHandler, XSpawner
+from xspawner.xspawner import ProxyHandler, Worker
 
 
 COOKIES = [
@@ -36,7 +36,7 @@ class ProxyTests(AsyncHTTPTestCase):
         config = _make_config(id="child", port=self.get_http_port())
         server = mock.Mock()
         server.getValue = mock.AsyncMock(return_value=config._asdict())
-        patcher = mock.patch.object(XSpawner, "getInstance", return_value=server)
+        patcher = mock.patch.object(Worker, "getInstance", return_value=server)
         patcher.start()
         self.addCleanup(patcher.stop)
 
