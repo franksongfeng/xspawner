@@ -1129,14 +1129,17 @@ class XSpawner(Spawnable):
         info["logfile"] = self.getLogFile()
         return info
 
+    @ApiHandler.route("/get_config")
+    def _get_config(self, headers: dict, data: dict):
+        return self._config._asdict()
+
+    @ApiHandler.route("/get_info")
+    async def _get_info(self, headers: dict, data: dict):
+        return self.getInfo()
 
 
 class Spawner(XSpawner): # NOQA
 
-
-    @ApiHandler.route("/get_config")
-    def _get_config(self, headers: dict, data: dict):
-        return self._config._asdict()
 
     @ApiHandler.route("/get_children")
     async def _get_children(self, headers: dict, data: dict):
@@ -1752,11 +1755,6 @@ class Spawner(XSpawner): # NOQA
             self.wLog("no unittest case.")
         self.iLog("{}::_test_child END".format(self.__class__.__name__))
         return True
-
-    @ApiHandler.route("/get_info")
-    async def _get_info(self, headers: dict, data: dict):
-        return self.getInfo()
-
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
