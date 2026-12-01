@@ -545,6 +545,12 @@ class XSpawnerable(object):
     async def delValue(self, key):
         raise NotImplementedError
 
+    async def postJson(self, url, jdata, timeout):
+        raise NotImplementedError
+
+    async def postForm(self, url, fdata, fname, fargs, timeout):
+        raise NotImplementedError
+
 
 class XSpawner(XSpawnerable):
     _instance = None
@@ -1029,16 +1035,16 @@ class XSpawner(XSpawnerable):
     def isChildClass(cls, kls):
         return issubclass(kls, cls) and kls is not cls
 
-    async def testServer(self, port, host="127.0.0.1", use_ssl=False):
-        self.iLog("testServer BEG {} {} {}".format(port, host, use_ssl))
+    async def testServer(self, port):
+        self.iLog("testServer BEG {}".format(port))
         tcp_client = tornado.tcpclient.TCPClient()
         try:
-            stream = await tcp_client.connect(host, port, ssl_options=ssl.create_default_context() if use_ssl else None)
+            stream = await tcp_client.connect("127.0.0.1", port, ssl_options=None)
             stream.close()  # connect succeed and clost it
             self.iLog("testServer END true")
             return True
         except Exception as e:
-            self.eLog(f'WARN: {host}:{port} is not connected: {e}')
+            self.eLog(f'WARN: 127.0.0.1:{port} is not connected: {e}')
             self.wLog("testServer END false")
             return False    # failed and stop connect try
 
