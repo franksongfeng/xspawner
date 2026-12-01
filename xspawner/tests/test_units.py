@@ -24,38 +24,46 @@ def _config(**overrides):
     return Config(**fields)
 
 
+@mock.patch.object(service, "CLUSTER", "cluster1")
 class UnitGenerationTests(unittest.TestCase):
     def test_service_requires_socket(self):
         text = generate_service_file(_config())
-        self.assertIn("Requires=admin.service demo.socket", text)
-        self.assertIn("After=admin.service demo.socket", text)
-        self.assertIn("PartOf=admin.service", text)
+        self.assertIn("Requires=cluster1-admin.service cluster1-demo.socket", text)
+        self.assertIn("After=cluster1-admin.service cluster1-demo.socket", text)
+        self.assertIn("PartOf=cluster1-admin.service", text)
         self.assertIn("TimeoutStopSec=30", text)
 
     def test_root_service_after_network(self):
         text = generate_service_file(_config(parent=""))
         # network.target 只保留在 After 中，不再作为 Requires
-        self.assertIn("Requires=demo.socket", text)
-        self.assertIn("After=network.target demo.socket", text)
+        self.assertIn("Requires=cluster1-demo.socket", text)
+        self.assertIn("After=network.target cluster1-demo.socket", text)
         self.assertNotIn("Requires=network.target", text)
         self.assertNotIn("PartOf=", text)
 
     def test_socket_listen_address(self):
         text = generate_socket_file(_config())
         self.assertIn("ListenStream=127.0.0.1:9001", text)
-        self.assertIn("Service=demo.service", text)
-        self.assertIn("PartOf=admin.service", text)
+        self.assertIn("Service=cluster1-demo.service", text)
+        self.assertIn("PartOf=cluster1-admin.service", text)
 
     def test_socket_without_parent_has_no_partof(self):
         text = generate_socket_file(_config(parent=""))
         self.assertNotIn("PartOf=", text)
 
+    def test_service_status_explicitly_selects_service_unit(self):
+        with mock.patch.object(service, "_get_unit_status") as status:
+            service.get_service_status("demo.socket")
+        status.assert_called_once_with("cluster1-demo.socket.service")
 
+
+@mock.patch.object(service, "CLUSTER", "cluster1")
 class UnitCleanupTests(unittest.TestCase):
     def test_systemctl_failure_preserves_unit_files(self):
         for command in ("stop_socket", "disable_socket", "stop_service", "disable_service"):
             with self.subTest(command=command), tempfile.TemporaryDirectory() as directory:
-                unit_files = [Path(directory) / name for name in ("demo.service", "demo.socket")]
+                unit_files = [Path(directory) / name
+                              for name in ("cluster1-demo.service", "cluster1-demo.socket")]
                 for path in unit_files:
                     path.touch()
                 with mock.patch.object(service, "SERVICE_DIR", directory), \
@@ -70,11 +78,11 @@ class UnitCleanupTests(unittest.TestCase):
 
     def test_cleanup_can_retry_reload_after_units_have_been_removed(self):
         with tempfile.TemporaryDirectory() as directory:
-            (Path(directory) / "demo.service").touch()
-            (Path(directory) / "demo.socket").touch()
+            (Path(directory) / "cluster1-demo.service").touch()
+            (Path(directory) / "cluster1-demo.socket").touch()
             with mock.patch.object(service, "SERVICE_DIR", directory), \
                     mock.patch.object(service, "_run_systemctl") as run, \
-                    mock.patch.object(service, "get_service_status", return_value={
+                    mock.patch.object(service, "_get_unit_status", return_value={
                         "LoadState": "not-found", "ActiveState": "inactive"}):
                 run.side_effect = [True, True, True, True, False, True]
                 self.assertFalse(service.close_service("demo"))

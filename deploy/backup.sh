@@ -8,8 +8,8 @@
 #   ./deploy/backup.sh <cluster> [output-dir]
 #
 # 例:
-#   ./deploy/backup.sh example-com
-#   ./deploy/backup.sh example-com ./backups
+#   ./deploy/backup.sh example_com
+#   ./deploy/backup.sh example_com ./backups
 #
 # 环境变量:
 #   XSPAWNER_DB          容器内数据库路径，默认 /data/<cluster>.db
@@ -21,7 +21,7 @@ if [ "$#" -lt 1 ]; then
     exit 1
 fi
 
-CLUSTER_RAW="$1"
+CLUSTER="$1"
 OUT_DIR="${2:-$PWD/backups}"
 case "${OUT_DIR}" in
     /*) ;;
@@ -29,17 +29,11 @@ case "${OUT_DIR}" in
 esac
 
 cd "$(dirname "$0")/.."
+source deploy/lib-cluster.sh
+validate_cluster_name "$CLUSTER"
 
-SLUG=$(printf '%s' "${CLUSTER_RAW}" \
-    | tr '[:upper:]' '[:lower:]' \
-    | sed -E 's/[^a-z0-9_.-]+/-/g; s/^[-_.]+//; s/[-_.]+$//')
-if [ -z "${SLUG}" ]; then
-    echo "invalid cluster name: ${CLUSTER_RAW}" >&2
-    exit 1
-fi
-
-NAME="xspawner-${SLUG}-admin"
-DB="${XSPAWNER_DB:-/data/${SLUG}.db}"
+NAME="xspawner-${CLUSTER}-admin"
+DB="${XSPAWNER_DB:-/data/${CLUSTER}.db}"
 PLUGIN_DIR="${XSPAWNER_PLUGIN_DIR:-/opt/xspawner/xspawner/plugins}"
 
 if ! docker inspect -f '{{.State.Running}}' "${NAME}" 2>/dev/null | grep -q true; then
@@ -52,8 +46,8 @@ if ! docker exec "${NAME}" test -f "${DB}"; then
 fi
 
 TS=$(date +%Y%m%d-%H%M%S)
-DB_FILE="xspawner-${SLUG}-${TS}.db"
-PLUGIN_FILE="xspawner-${SLUG}-${TS}-plugins.tgz"
+DB_FILE="xspawner-${CLUSTER}-${TS}.db"
+PLUGIN_FILE="xspawner-${CLUSTER}-${TS}-plugins.tgz"
 
 docker exec "${NAME}" mkdir -p /data/backups
 printf ".backup '/data/backups/%s'\n" "${DB_FILE}" \

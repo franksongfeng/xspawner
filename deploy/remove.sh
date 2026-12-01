@@ -1,7 +1,8 @@
 #!/bin/bash
 # 删除一个 xspawner 集群。
 #
-# 默认只删除容器和 Caddy 站点，保留数据卷和插件卷。
+# 默认删除容器和站点关联，保留数据卷和插件卷。
+# Caddy 站点由同域名下的集群共享。
 # 加 --purge 才会删除命名卷（不可恢复，请先备份）。
 #
 # 用法:
@@ -14,7 +15,7 @@ if [ "$#" -lt 1 ]; then
     exit 1
 fi
 
-CLUSTER_RAW="$1"
+CLUSTER="$1"
 shift
 
 PURGE=false
@@ -30,23 +31,27 @@ for arg in "$@"; do
 done
 
 cd "$(dirname "$0")/.."
-
-SLUG=$(printf '%s' "${CLUSTER_RAW}" \
-    | tr '[:upper:]' '[:lower:]' \
-    | sed -E 's/[^a-z0-9_.-]+/-/g; s/^[-_.]+//; s/[-_.]+$//')
-if [ -z "${SLUG}" ]; then
-    echo "invalid cluster name: ${CLUSTER_RAW}" >&2
-    exit 1
-fi
+source deploy/lib-cluster.sh
+source deploy/lib-caddy.sh
+validate_cluster_name "$CLUSTER"
 
 if [ "${PURGE}" = "true" ]; then
     echo "WARNING: --purge will delete data, plugins and certs volumes" >&2
 fi
 
-NAME="xspawner-${SLUG}-admin"
-SITE="deploy/caddy-sites/${SLUG}.caddy"
+NAME="xspawner-${CLUSTER}-admin"
+sites_dir="$PWD/deploy/caddy-sites"
+caddy_running=false
+if docker inspect xspawner-caddy >/dev/null 2>&1; then
+    sites_dir=$(caddy_sites_dir)
+    caddy_running=$(docker inspect -f '{{.State.Running}}' xspawner-caddy)
+fi
+exec 9>"$sites_dir/.xspawner-sites.lock"
+flock 9
 
+container_host=
 if docker inspect "${NAME}" >/dev/null 2>&1; then
+    container_host=$(caddy_container_host "$NAME")
     # 先按容器 stop signal 正常停止 systemd，再强制移除，避免直接 kill。
     docker stop -t 30 "${NAME}" >/dev/null 2>&1 || true
     docker rm -fv "${NAME}" >/dev/null
@@ -55,19 +60,16 @@ else
     echo "container ${NAME} not found"
 fi
 
-if [ -f "${SITE}" ]; then
-    rm -f "${SITE}"
-    echo "removed site ${SITE}"
-fi
+caddy_release_site "$sites_dir" "$CLUSTER" "$container_host"
 
 # Caddy reload 会丢弃动态路由；重启剩余集群让它们重新注册。
-if docker inspect -f '{{.State.Running}}' xspawner-caddy 2>/dev/null | grep -q true; then
+if [ "$CADDY_SITE_CHANGED" = "true" ] && [ "$caddy_running" = "true" ]; then
     ./deploy/sync-caddy.sh
 fi
 
 if [ "${PURGE}" = "true" ]; then
     for suffix in data plugins certs; do
-        volume="xspawner-${SLUG}-${suffix}"
+        volume="xspawner-${CLUSTER}-${suffix}"
         if docker volume inspect "${volume}" >/dev/null 2>&1; then
             docker volume rm "${volume}" >/dev/null
             echo "removed volume ${volume}"
@@ -75,9 +77,9 @@ if [ "${PURGE}" = "true" ]; then
     done
 else
     echo "volumes retained:"
-    echo "  xspawner-${SLUG}-data"
-    echo "  xspawner-${SLUG}-plugins"
+    echo "  xspawner-${CLUSTER}-data"
+    echo "  xspawner-${CLUSTER}-plugins"
     echo "use --purge to delete them"
 fi
 
-echo "cluster ${SLUG} removed"
+echo "cluster ${CLUSTER} removed"

@@ -8,8 +8,8 @@
 #   ./deploy/cluster.sh <cluster> <host> <root-port>
 #
 # 例:
-#   ./deploy/cluster.sh example-com example.com 8000
-#   ./deploy/cluster.sh 10-0-0-5    10.0.0.5    9000
+#   ./deploy/cluster.sh example_com example.com 8000
+#   ./deploy/cluster.sh 10_0_0_5    10.0.0.5    9000
 #
 # 前置条件:
 #   Docker Engine 20.10+（无需 Compose）
@@ -24,8 +24,8 @@ if [ "$#" -ne 3 ]; then
     exit 1
 fi
 
-CLUSTER_RAW="$1"
-HOST="$2"
+CLUSTER="$1"
+HOST="${2,,}"
 ROOT_PORT="$3"
 
 if [ -z "${HOST}" ]; then
@@ -47,22 +47,22 @@ if ! is_port "${ROOT_PORT}"; then
 fi
 
 cd "$(dirname "$0")/.."
-
-SLUG=$(printf '%s' "${CLUSTER_RAW}" \
-    | tr '[:upper:]' '[:lower:]' \
-    | sed -E 's/[^a-z0-9_.-]+/-/g; s/^[-_.]+//; s/[-_.]+$//')
-if [ -z "${SLUG}" ]; then
-    echo "invalid cluster name: ${CLUSTER_RAW}" >&2
-    exit 1
-fi
+source deploy/lib-cluster.sh
+source deploy/lib-caddy.sh
+validate_cluster_name "$CLUSTER"
 
 IMAGE="${XSPAWNER_IMAGE:-xspawner:latest}"
-NAME="xspawner-${SLUG}-admin"
-DATA_VOLUME="xspawner-${SLUG}-data"
-PLUGIN_VOLUME="xspawner-${SLUG}-plugins"
+NAME="xspawner-${CLUSTER}-admin"
+DATA_VOLUME="xspawner-${CLUSTER}-data"
+PLUGIN_VOLUME="xspawner-${CLUSTER}-plugins"
 SSL="${XSPAWNER_SSL:-true}"
 MANAGE_CADDY="${XSPAWNER_MANAGE_CADDY:-true}"
 ACCESS="${XSPAWNER_ACCESS:-}"
+ROOT_ID="${XSPAWNER_ID:-admin}"
+if ! [[ "${ROOT_ID}" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$ ]]; then
+    echo "invalid administrator instance ID: ${ROOT_ID}" >&2
+    exit 1
+fi
 if [ -z "${ACCESS}" ]; then
     if [ "${SSL}" = "true" ]; then
         # 启用 Caddy 时服务只监听回环地址，由 Caddy 统一对外。
@@ -101,12 +101,19 @@ if [ "${PULL_MODE}" = "always" ] || ! docker image inspect "${IMAGE}" >/dev/null
     fi
 fi
 
-# ── 2. Caddy（可选）：TLS 与 /services/<id>/* 动态路由 ─────────────────────
+# ── 2. Caddy（可选）：TLS 与 /<cluster>/<id> 动态路由 ───────────────────────
+sites_dir=
 if [ "${SSL}" = "true" ] && [ "${MANAGE_CADDY}" = "true" ]; then
+    caddy_running=$(docker inspect -f '{{.State.Running}}' xspawner-caddy 2>/dev/null || true)
     ./deploy/caddy.sh
+    sites_dir=$(caddy_sites_dir)
+    exec 9>"$sites_dir/.xspawner-sites.lock"
+    flock 9
 
-    mkdir -p deploy/caddy-sites
-    cat > "deploy/caddy-sites/${SLUG}.caddy" <<EOF
+    reload_caddy=false
+    if ! caddy_site_for_host "$sites_dir" "$HOST" >/dev/null; then
+        site="$sites_dir/@${HOST}.caddy"
+        cat > "$site" <<EOF
 https://${HOST} {
     tls internal
     handle {
@@ -114,9 +121,16 @@ https://${HOST} {
     }
 }
 EOF
+        reload_caddy=true
+    fi
 
     # Caddy reload 会丢弃动态路由，重启已有集群容器让路由重新注册。
-    ./deploy/sync-caddy.sh
+    if [ "$reload_caddy" = "true" ] || [ "$caddy_running" != "true" ]; then
+        if ! ./deploy/sync-caddy.sh; then
+            if [ "$reload_caddy" = "true" ]; then rm -- "$site"; fi
+            exit 1
+        fi
+    fi
 fi
 
 # ── 3. 持久化卷 ───────────────────────────────────────────────────────────
@@ -124,11 +138,14 @@ docker volume create "${DATA_VOLUME}" >/dev/null
 docker volume create "${PLUGIN_VOLUME}" >/dev/null
 
 # ── 4. 启动/重建集群容器 ──────────────────────────────────────────────────
-docker rm -f "${NAME}" >/dev/null 2>&1 || true
+if docker inspect "${NAME}" >/dev/null 2>&1; then
+    docker stop -t 30 "${NAME}" >/dev/null
+    docker rm "${NAME}" >/dev/null
+fi
 
 env_args=(
-    --env "XSPAWNER_CLUSTER=${SLUG}"
-    --env "XSPAWNER_ID=admin"
+    --env "XSPAWNER_CLUSTER=${CLUSTER}"
+    --env "XSPAWNER_ID=${ROOT_ID}"
     --env "XSPAWNER_PLUGIN=administrator"
     --env "XSPAWNER_HOST=${HOST}"
     --env "XSPAWNER_PORT=${ROOT_PORT}"
@@ -161,7 +178,7 @@ fi
 docker run -d \
     --name "${NAME}" \
     --label xspawner.managed=true \
-    --label "xspawner.cluster=${SLUG}" \
+    --label "xspawner.cluster=${CLUSTER}" \
     --label xspawner.role=root \
     --network host \
     --privileged \
@@ -177,7 +194,11 @@ docker run -d \
     --volume "${DATA_VOLUME}:/data" \
     "${IMAGE}" >/dev/null
 
-echo "cluster ${SLUG} started"
+if [ -n "$sites_dir" ]; then
+    printf '%s\n' "$HOST" > "$sites_dir/.cluster-${CLUSTER}.host"
+fi
+
+echo "cluster ${CLUSTER} started"
 echo "  image     : ${IMAGE}"
 echo "  container : ${NAME}"
 echo "  host      : ${HOST}"
@@ -187,8 +208,8 @@ if [ "${SSL}" = "true" ] && [ "${MANAGE_CADDY}" != "true" ]; then
     echo "  caddy     : external 127.0.0.1:2019"
 fi
 if [ "${SSL}" = "true" ]; then
-    echo "  UI        : https://${HOST}/services/admin/"
+    echo "  UI        : https://${HOST}/${CLUSTER}/${ROOT_ID}/"
 else
-    # 不使用 Caddy 时服务直接监听端口，UI 在根路径 "/"，没有 /services/<id>/ 前缀。
+    # 不使用 Caddy 时服务直接监听端口，UI 在根路径 "/"。
     echo "  UI        : http://${HOST}:${ROOT_PORT}/"
 fi

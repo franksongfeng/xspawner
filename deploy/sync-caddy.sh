@@ -3,7 +3,7 @@
 #
 # Caddy reload 会丢弃通过 Admin API 注入的动态路由；集群容器重启后，
 # 容器内 systemd 会重新启动 administrator 及其子服务，它们启动时会重新
-# 调用 Caddy Admin API 注册 /services/<id>/* 路由。
+# 调用 Caddy Admin API 注册 /<cluster>/<id>/* 路由。
 set -euo pipefail
 
 cd "$(dirname "$0")/.."

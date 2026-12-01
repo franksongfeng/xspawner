@@ -14,6 +14,8 @@ from typing import Optional
 from tornado.httpclient import AsyncHTTPClient, HTTPRequest
 from tornado.locks import Lock
 
+from xspawner.constants import CLUSTER
+
 
 ##############################################################################
 # Constants and Variables and Functions
@@ -23,8 +25,6 @@ from tornado.locks import Lock
 AsyncHTTPClient.configure("tornado.curl_httpclient.CurlAsyncHTTPClient")
 
 CADDY_ADMIN  = "http://127.0.0.1:2019"
-CADDY_PREFIX = "/services"
-# CADDY route id is like {srv_host}-{srv_id}
 _lock = Lock()                      # tornado.locks.Lock，支持 async with
 
 
@@ -120,27 +120,18 @@ def _host_matches(pattern: str, domain: str) -> bool:
 
 
 # ── 路由构造 ────────────────────────────────────────────────
-# Caddy 路由 @id 使用 host 前缀，避免多域名共享 Caddy 时冲突
-
-def _rid(srv_host: str, srv_id: str) -> str:
-    """
-    路由在 Caddy 内的唯一 @id。
-
-    格式：{srv_host}-{srv_id}
-    - Caddy 的 @id 是全局命名空间
-    - 用 host 做前缀，保证多域名共享 Caddy 时唯一
-    - 同一 host 下 srv_id 必须唯一（由 DB 保证）
-    """
-    return f"{srv_host}-{srv_id}"
+# Caddy 的 @id 是全局命名空间，集群名在同一个 Caddy 实例内应唯一。
+def _rid(srv_id: str) -> str:
+    return f"{CLUSTER}-{srv_id}"
 
 
 def _prefix(srv_id: str) -> str:
-    return f"{CADDY_PREFIX}/{srv_id}"
+    return f"/{CLUSTER}/{srv_id}"
 
 
-def _patterns(srv_id: str):
-    p = _prefix(srv_id)
-    return [p, f"{p}/*"]            # 同时匹配有无尾斜杠
+def _route_match(srv_host: str, srv_id: str) -> list:
+    prefix = _prefix(srv_id)
+    return [{"host": [srv_host], "path": [prefix, f"{prefix}/*"]}]
 
 
 def _routes_url(server_name: str) -> str:
@@ -148,35 +139,33 @@ def _routes_url(server_name: str) -> str:
 
 
 def _route_obj(srv_host: str, srv_id: str, port: int) -> dict:
-    """
-    构造一条动态路由。
-
-    ⚠️ match 必须同时包含 host 和 path：
-    - Caddy 把同端口的多个 site block 合并到同一个 server（srv0），
-      仅靠 path 无法区分域名。
-    - 动态注入的路由不会自动继承 Caddyfile 里 site block 的域名约束，
-      必须显式写 host 匹配器，否则多套系统的同名路径（如 /services/admin）
-      会互相覆盖。
-    """
+    """按域名和集群路径转发，并为服务首页补齐尾斜杠。"""
+    prefix = _prefix(srv_id)
     return {
-        "@id": _rid(srv_host, srv_id),
-        "match": [
-            {
-                "host": [srv_host],
-                "path": _patterns(srv_id)
-            }
-        ],
+        "@id": _rid(srv_id),
+        "match": _route_match(srv_host, srv_id),
+        "terminal": True,
         "handle": [
             {
-                "handler": "rewrite",
-                "strip_path_prefix": _prefix(srv_id)
-            },
-            {
-                "handler": "reverse_proxy",
-                "upstreams": [
+                "handler": "subroute",
+                "routes": [
                     {
-                        "dial": f"127.0.0.1:{port}"
-                    }
+                        "match": [{"path": [prefix]}],
+                        "handle": [{
+                            "handler": "static_response",
+                            "status_code": "308",
+                            "headers": {"Location": [prefix + "/{http.request.orig_uri.prefixed_query}"]},
+                        }],
+                    },
+                    {
+                        "handle": [
+                            {"handler": "rewrite", "strip_path_prefix": prefix},
+                            {
+                                "handler": "reverse_proxy",
+                                "upstreams": [{"dial": f"127.0.0.1:{port}"}],
+                            },
+                        ],
+                    },
                 ]
             },
         ],
@@ -184,8 +173,11 @@ def _route_obj(srv_host: str, srv_id: str, port: int) -> dict:
 
 
 # ── 底层 HTTP 封装 ──────────────────────────────────────────
-async def _fetch(method: str, url: str, body: bytes = None, timeout: float = 5.0):
+async def _fetch(method: str, url: str, body: bytes = None, timeout: float = 5.0,
+                 etag: Optional[str] = None):
     headers = {"Content-Type": "application/json"} if body is not None else {}
+    if etag is not None:
+        headers["If-Match"] = etag
     req = HTTPRequest(
         url,
         method=method,
@@ -194,14 +186,6 @@ async def _fetch(method: str, url: str, body: bytes = None, timeout: float = 5.0
         request_timeout=timeout,
     )
     return await AsyncHTTPClient().fetch(req, raise_error=False)
-
-
-async def _get_routes(server_name):
-    resp = await _fetch("GET", _routes_url(server_name))
-    if resp.code >= 400:
-        raise RuntimeError(f"GET routes failed: {resp.code}")
-    data = json.loads(resp.body or b"null")
-    return data or []
 
 
 async def caddy_is_running(timeout: float = 3.0) -> bool:
@@ -223,47 +207,59 @@ async def caddy_is_running(timeout: float = 3.0) -> bool:
 
 
 # ── 对外接口（动态路由增删）─────────────────────────────────
-async def caddy_add_route(srv_host: str, srv_id: str, port: int) -> bool:
-    """幂等：先按 @id 删，再插到 routes 头部。"""
+async def _update_route(srv_host: str, srv_id: str, replacement: Optional[dict]) -> bool:
+    rid = _rid(srv_id)
+    match = _route_match(srv_host, srv_id)
     async with _lock:
         try:
-            server_name = await caddy_find_server_by_site_address(srv_host)
-            if not server_name:
-                print(f"[caddy] no server found for host {srv_host}", flush=True)
-                return False
+            # 不同容器中的进程共享 Caddy，使用 If-Match 防止覆盖并发修改。
+            for _ in range(8):
+                server_name = await caddy_find_server_by_site_address(srv_host)
+                if not server_name:
+                    print(f"[caddy] no server found for host {srv_host}", flush=True)
+                    return False
 
-            rid = _rid(srv_host, srv_id)
+                url = _routes_url(server_name)
+                resp = await _fetch("GET", url)
+                etag = resp.headers.get("ETag")
+                if resp.code != 200 or not etag:
+                    print(f"[caddy] could not read routes with ETag: {resp.code}", flush=True)
+                    return False
 
-            # 1) 幂等清理，404 忽略
-            await _fetch("DELETE", f"{CADDY_ADMIN}/id/{rid}")
+                routes = json.loads(resp.body) or []
+                updated = []
+                for route in routes:
+                    if route.get("@id") != rid:
+                        updated.append(route)
+                    elif route.get("match") != match:
+                        print(f"[caddy] route ID {rid} belongs to a different host or path", flush=True)
+                        return False
 
-            # 2) 读现有 routes 并剔除同名条目
-            routes = await _get_routes(server_name)
-            routes = [x for x in routes if x.get("@id") != rid]
-
-            # 3) 插到最前
-            routes.insert(0, _route_obj(srv_host, srv_id, port))
-
-            # 4) 整体 PATCH
-            resp = await _fetch(
-                "PATCH", _routes_url(server_name),
-                body=json.dumps(routes).encode("utf-8"),
-            )
-            if not (200 <= resp.code < 300):
-                print(f"[caddy] PATCH {resp.code}: "
-                      f"{(resp.body or b'').decode('utf-8', 'replace')[:1500]}", flush=True)
-            return 200 <= resp.code < 300
+                if replacement is not None:
+                    updated.insert(0, replacement)
+                if updated == routes:
+                    return True
+                resp = await _fetch("PATCH", url, json.dumps(updated).encode("utf-8"), etag=etag)
+                if resp.code == 412:
+                    continue
+                if not (200 <= resp.code < 300):
+                    print(f"[caddy] PATCH {resp.code}: "
+                          f"{(resp.body or b'').decode('utf-8', 'replace')[:1500]}", flush=True)
+                    return False
+                return True
+            print(f"[caddy] too many concurrent changes for {rid}", flush=True)
+            return False
         except Exception:
             traceback.print_exc()
             return False
+
+
+async def caddy_add_route(srv_host: str, srv_id: str, port: int) -> bool:
+    """注册或替换本服务的路由。"""
+    srv_host = srv_host.lower()
+    return await _update_route(srv_host, srv_id, _route_obj(srv_host, srv_id, port))
 
 
 async def caddy_del_route(srv_host: str, srv_id: str) -> bool:
-    """按 @id 精确删除，不做索引运算，天然并发安全。"""
-    async with _lock:
-        try:
-            resp = await _fetch("DELETE", f"{CADDY_ADMIN}/id/{_rid(srv_host, srv_id)}")
-            return resp.code in (200, 404)   # 404 = 本来就没有，视为成功
-        except Exception:
-            traceback.print_exc()
-            return False
+    """删除本服务的路由。"""
+    return await _update_route(srv_host.lower(), srv_id, None)

@@ -14,6 +14,8 @@
 import io
 import os
 import shutil
+import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -37,6 +39,38 @@ else:
     XS_IMPORT_ERROR = None
 
 SKIP_REASON = "xspawner.xspawner 无法导入: {}".format(XS_IMPORT_ERROR)
+
+
+class ClusterNameTests(unittest.TestCase):
+    def read_cluster(self, name=None):
+        env = os.environ.copy()
+        if name is None:
+            env.pop("XSPAWNER_CLUSTER", None)
+        else:
+            env["XSPAWNER_CLUSTER"] = name
+        return subprocess.run(
+            [sys.executable, "-c", "from xspawner.constants import CLUSTER; print(CLUSTER)"],
+            env=env, capture_output=True, text=True,
+        )
+
+    def test_defaults_to_default_when_unset(self):
+        process = self.read_cluster()
+        self.assertEqual(process.returncode, 0, process.stderr)
+        self.assertEqual(process.stdout, "default\n")
+
+    def test_accepts_lowercase_digits_and_underscores(self):
+        for name in ("test_01", "123", "_"):
+            with self.subTest(name=name):
+                process = self.read_cluster(name)
+                self.assertEqual(process.returncode, 0, process.stderr)
+                self.assertEqual(process.stdout, name + "\n")
+
+    def test_rejects_invalid_names_before_use(self):
+        for name in ("", "Test_01", "test-1", "test.1", " test", "test\n", "test/1", "测试"):
+            with self.subTest(name=name):
+                process = self.read_cluster(name)
+                self.assertNotEqual(process.returncode, 0)
+                self.assertIn("Invalid XSPAWNER_CLUSTER", process.stderr)
 
 
 class ServiceIdTests(unittest.TestCase):

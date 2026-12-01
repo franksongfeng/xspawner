@@ -157,7 +157,7 @@ flowchart TD
 > | ---- | -------- | ------- | --------- | ---- | ------------------------------------------------------------ | ---------------------- | ---------------------- |
 > | 假   | 空       | 空      | 0.0.0.0   | IP   | 局域网HTTP服务                                               | http://IP:PORT         | http://127.0.0.1:PORT  |
 > | 真   | 真       | 真      | 0.0.0.0   | IP   | 局域网HTTPS服务（专有证书）                                  | https://IP:PORT        | https://127.0.0.1:PORT |
-> | 真   | 空       | 空      | 127.0.0.1 | DN   | 广域网HTTPS服务<br />（caddy申请免费证书并反向代理服务路由） | https://DN/services/ID | http://127.0.0.1:PORT  |
+> | 真   | 空       | 空      | 127.0.0.1 | DN   | 广域网HTTPS服务<br />（caddy申请免费证书并反向代理服务路由） | https://DN/CLUSTER/ID/ | http://127.0.0.1:PORT  |
 >
 > 自有证书一般存放在
 >
@@ -188,7 +188,7 @@ flowchart TD
 >
 > 屏蔽 tls 行, 即由 Caddy 全自动申请证书
 
-**Caddy 重启或 reload 后，必须重启一次 xspawner 服务**，因为动态注入的 `/services/<id>/*` 路由会丢失。Caddy 统一用 systemd 管理，不要用 `caddy start` 手工启动，避免出现两套 Caddy 配置。
+**Caddy 重启或 reload 后，必须重启一次 xspawner 服务**，因为动态注入的 `/<cluster>/<id>/*` 路由会丢失。Caddy 统一用 systemd 管理，不要用 `caddy start` 手工启动，避免出现两套 Caddy 配置。
 
 ### 容器部署
 
@@ -426,10 +426,10 @@ http://xspawner.invalid {
 ```apl
 https://example.com {
 
-    # 根路径精确跳转到 /service/main
-    redir / /services/main 302
+    # 根路径精确跳转到 default 集群的 admin 服务页面
+    redir / /default/admin/ 302
 
-    # 动态注入的 /services/{app_id}/* 插在这里之前
+    # 动态注入的 /<cluster>/<id>/* 插在这里之前
 
     # 未匹配的路径一律 404
     handle {

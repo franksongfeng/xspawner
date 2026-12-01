@@ -20,7 +20,7 @@ import requests
 import tornado.gen
 import tornado.process
 
-from xspawner.constants import Config, LOCAL_DB, LOCAL_DB_URL, LOG_FILE
+from xspawner.constants import CLUSTER, Config, LOCAL_DB, LOCAL_DB_URL, LOG_FILE
 from xspawner.log import Log
 
 
@@ -106,8 +106,8 @@ def get_local_verify(use_ssl: bool) -> bool:
 
 
 def unit_name(srv_id: str) -> str:
-    """systemd unit 名直接使用服务 id。"""
-    return str(srv_id)
+    """返回带集群前缀的 systemd 单元名（不含单元类型后缀）。"""
+    return f"{CLUSTER}-{srv_id}"
 
 
 # ---------------------------------------------------------------------------
@@ -115,8 +115,11 @@ def unit_name(srv_id: str) -> str:
 # ---------------------------------------------------------------------------
 
 def get_service_status(srv_id: str) -> Dict[str, Any]:
-    """srv_id 是逻辑 id（如 'admin'），直接作为 systemd unit 名。"""
-    unit = unit_name(srv_id)
+    """按逻辑服务 ID 查询该集群中的 service 单元。"""
+    return _get_unit_status(f"{unit_name(srv_id)}.service")
+
+
+def _get_unit_status(unit: str) -> Dict[str, Any]:
     try:
         result = subprocess.run(
             ["systemctl", "show", unit, "--no-page"],
@@ -138,9 +141,9 @@ def get_service_status(srv_id: str) -> Dict[str, Any]:
 
 def get_service_status_text(srv_id: str, lines: int = 10) -> str:
     """
-    获取 `systemctl status <id>` 的完整文本输出（人类可读）。
+    获取 `systemctl status <cluster>-<id>.service` 的完整文本输出。
     """
-    unit = unit_name(srv_id)
+    unit = f"{unit_name(srv_id)}.service"
     try:
         result = subprocess.run(
             ["systemctl", "status", unit,
@@ -160,7 +163,7 @@ async def get_service_status_text_async(srv_id: str, lines: int = 20,
     为避免 systemctl 在某些环境下挂住不退出，命令前置 `timeout` 工具，
     强杀超时；并在 finally 中显式回收子进程，避免残留。
     """
-    unit = unit_name(srv_id)
+    unit = f"{unit_name(srv_id)}.service"
     proc = tornado.process.Subprocess(
         ["timeout", str(timeout),
          "systemctl", "status", unit,
@@ -211,26 +214,26 @@ def reload_systemd() -> bool:
 
 def reload_service(srv_id: str) -> bool:
     """重新加载服务"""
-    return _run_systemctl(["reload", unit_name(srv_id)])
+    return _run_systemctl(["reload", f"{unit_name(srv_id)}.service"])
 
 def start_service(srv_id: str) -> bool:
     """启动服务"""
-    return _run_systemctl(["start", unit_name(srv_id)])
+    return _run_systemctl(["start", f"{unit_name(srv_id)}.service"])
 
 def stop_service(srv_id: str) -> bool:
     """停止服务"""
-    return _run_systemctl(["stop", unit_name(srv_id)])
+    return _run_systemctl(["stop", f"{unit_name(srv_id)}.service"])
 
 def enable_service(srv_id: str) -> bool:
     """启用服务开机自启"""
-    return _run_systemctl(["enable", unit_name(srv_id)])
+    return _run_systemctl(["enable", f"{unit_name(srv_id)}.service"])
 
 def disable_service(srv_id: str) -> bool:
     """禁用服务开机自启"""
-    return _run_systemctl(["disable", unit_name(srv_id)])
+    return _run_systemctl(["disable", f"{unit_name(srv_id)}.service"])
 
 def restart_service(srv_id: str) -> bool:
-    return _run_systemctl(["restart", unit_name(srv_id)])
+    return _run_systemctl(["restart", f"{unit_name(srv_id)}.service"])
 
 
 def socket_active(srv_id: str) -> bool:
@@ -280,7 +283,7 @@ def upgrade_service(config: Config) -> bool:
              f"{service_name}.service", f"{service_name}.socket"],
             capture_output=True, text=True)
         if not _run_systemctl(
-                ["restart", "--no-block", unit_name(config.id)]):
+                ["restart", "--no-block", f"{service_name}.service"]):
             logger.error(f"Failed to restart {service_name} service!")
             return False
 
@@ -492,7 +495,7 @@ def close_service(srv_id: str) -> bool:
             (f"{unit}.service", service_path, stop_service, disable_service),
         ):
             if not os.path.exists(path):
-                status = get_service_status(unit_file)
+                status = _get_unit_status(unit_file)
                 if (status.get("LoadState") == "not-found"
                         and status.get("ActiveState") == "inactive"):
                     continue
@@ -526,7 +529,7 @@ def reset_service(srv_id: str) -> bool:
 
 def get_service_logs(srv_id: str, lines: int = 50) -> Optional[str]:
     """获取服务日志"""
-    unit = unit_name(srv_id)
+    unit = f"{unit_name(srv_id)}.service"
     try:
         result = subprocess.run(
             ["journalctl", "-u", unit, "-n", str(lines), "--no-pager"],
@@ -573,7 +576,7 @@ def wait_for_service_stopped(srv_id: str, timeout: int = 30,
                              interval: float = 0.5) -> bool:
     """轮询 systemctl is-active，直到服务不再 active 或超时"""
     logger.info(f"wait_for_service_stopped BEG {timeout}s {interval}s")
-    unit = unit_name(srv_id)
+    unit = f"{unit_name(srv_id)}.service"
     deadline = time.time() + timeout
     while time.time() < deadline:
         result = subprocess.run(

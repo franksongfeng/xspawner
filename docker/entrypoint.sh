@@ -15,7 +15,8 @@ set -euo pipefail
 : "${XSPAWNER_ACCESS:=0.0.0.0}"
 : "${XSPAWNER_SEVERITY:=info}"
 : "${XSPAWNER_DATA_DIR:=/data}"
-: "${XSPAWNER_CLUSTER:=default}"
+XSPAWNER_CLUSTER=$(/opt/venv/bin/python -c \
+    'from xspawner.constants import CLUSTER; print(CLUSTER)')
 
 # ── 可选的 pip 依赖 ────────────────────────────────────────────────────────
 if [ -n "${XSPAWNER_LIBS:-}" ]; then
@@ -55,9 +56,8 @@ args=(
 chmod +x /opt/xspawner/start-unit.sh
 
 # ── administrator systemd units ────────────────────────────────────────────
-# unit 名必须与 service.py 的 unit_name 保持一致：直接使用服务 id。
-# 监听端口由 <id>.socket 持有，服务重启/热升级期间端口不会关闭。
-UNIT_NAME="${XSPAWNER_ID}"
+# 根服务和子服务统一使用 <cluster>-<id>。
+UNIT_NAME="${XSPAWNER_CLUSTER}-${XSPAWNER_ID}"
 cat > "/etc/systemd/system/${UNIT_NAME}.socket" <<EOF
 [Unit]
 Description=XSpawner ${XSPAWNER_ID} socket (${XSPAWNER_CLUSTER})

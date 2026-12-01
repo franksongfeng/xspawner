@@ -462,7 +462,7 @@ class UiHandler:
         return decorator
 
 
-# ProxyHandler的使用方法：在 handlers 中添加 (r"/services/([^/]+)/?(.*)", ProxyHandler)
+# ProxyHandler 可注册为 (r"/default/([^/]+)/?(.*)", ProxyHandler)，按需替换集群前缀。
 # 注意： ProxyHandler 只能处理普通 HTTP 请求, 不适合 SSE /WebSocket 类长连接端点, 
 # 此类长连接页面要么直接访问，要么让真正的反向代理（Caddy/Nginx）做透明转发。
 
@@ -875,7 +875,7 @@ class Worker(Workerable):
         scheme = "https" if self._config.ssl else "http"
         host_addr = "{}://{}".format(scheme, self._config.host)
         if self.use_caddy():
-            # addr like https://HOST/services/ID
+            # addr like https://HOST/CLUSTER/ID
             addr = "{}{}".format(host_addr, _prefix(self._config.id))
         else:
             addr = "{}:{}".format(host_addr, self._config.port)
