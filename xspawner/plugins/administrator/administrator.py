@@ -17,6 +17,7 @@ import sys
 import shutil
 import traceback
 import tempfile
+import zipfile
 
 from pywebio import *
 from pywebio.input import *
@@ -310,7 +311,7 @@ class Administrator(Spawner): # NOQA
                     accept=[".py", ".zip"],
                     multiple=False,
                     max_size="10M",
-                    placeholder="选择一个Python源文件或包 (*.py/*.zip)",
+                    placeholder="选择 Python 源文件（.py）或 ZIP 插件包（.zip）",
                     help_text="支持拖拽文件到此区域",
                     required=True
                 ),
@@ -337,18 +338,11 @@ class Administrator(Spawner): # NOQA
             put_error('No uploaded source file')
             return
         
-        fname = os.path.basename(data["source"]["filename"])    # sanitize
-        fdata = data["source"]["content"]
-        ftype = data["source"]["mime_type"]
+        source = data["source"]
         srvname = data["id"]
         srvport = data["port"]
         srvseverity = data["severity"] or "info"
         additional_raw = data.get("additional") or ""
-
-        # 单文件模块和 zip 都由 _upload_plugin 统一安装为同名包目录，
-        # 启动页以相同方式处理两种格式。
-        stem, fext = os.path.splitext(fname)
-        fext = fext.lower()
 
         if srvname:
             if srvname in await self.getValues():
@@ -360,17 +354,16 @@ class Administrator(Spawner): # NOQA
                 put_error('Port has been used {}!'.format(srvport))
                 return
 
-
-        if fext not in (".py", ".zip"):
-            put_error('Invalid file type {}!'.format(fname))
+        try:
+            target_fname = _get_plugin_upload_target(source)
+        except ValueError as e:
+            put_error(str(e))
             return
+        stem = os.path.splitext(target_fname)[0]
 
-        # 统一安装为同名包目录：.py -> <stem>/__init__.py，.zip -> <stem>/...
-        # 安装时整体覆盖目的目录，彻底消除 .py 与同名目录互相遮蔽。
-        target_fname = "{}{}".format(stem, fext)
         try:
             uploaded = await self._install_plugin(
-                fdata, target_fname, {}, validate=True, install_dependencies=True)
+                source["content"], target_fname, {}, validate=True, install_dependencies=True)
         except PluginDependencyError as e:
             self.eLog(f"Could not install dependencies for {target_fname}: {e}")
             put_error(f"安装插件依赖失败：{e}")
@@ -477,7 +470,7 @@ class Administrator(Spawner): # NOQA
                     accept=[".py", ".zip"],
                     multiple=False,
                     max_size="10M",
-                    placeholder="选择新的 Python 源文件或包 (*.py/*.zip)",
+                    placeholder="选择新的 Python 源文件（.py）或 ZIP 插件包（.zip）",
                     help_text="上传后会覆盖该服务的插件并触发热更新",
                     required=True,
                 ),
@@ -499,12 +492,6 @@ class Administrator(Spawner): # NOQA
         if not source:
             put_error("请上传插件源码")
             return
-        fname = os.path.basename(source.get("filename") or "")
-        ext = os.path.splitext(fname)[1].lower()
-        if ext not in (".py", ".zip"):
-            put_error("插件源码只支持 .py 或 .zip")
-            return
-
         value = await self.getValue(srv_id)
         if not is_config_data(value):
             put_error("服务 {} 的登记信息不存在".format(srv_id))
@@ -515,6 +502,11 @@ class Administrator(Spawner): # NOQA
             return
         if plugin in RESERVED_PLUGIN_NAMES:
             put_error("不能更新系统保留插件 {}".format(plugin))
+            return
+        try:
+            target_fname = _get_plugin_upload_target(source, expected_plugin=plugin)
+        except ValueError as e:
+            put_error(str(e))
             return
 
         # 更新必须保持同一个类名，避免同名插件下服务类型被悄悄替换。
@@ -536,9 +528,6 @@ class Administrator(Spawner): # NOQA
             put_error("无法确定服务 {} 当前类名，拒绝更新".format(srv_id))
             return
 
-        # _upload_plugin 会把 .py 安装为 <plugin>/__init__.py、把 zip
-        # 安装为 <plugin>/ 目录，并整体覆盖旧版本；这里不再限制扩展名。
-        target_fname = "{}{}".format(plugin, ext)
         put_info("正在上传插件源码并更新 {} ...".format(srv_id))
         try:
             if not await self._install_plugin(
@@ -904,6 +893,41 @@ class Administrator(Spawner): # NOQA
 ##############################################################################
 # Functions
 ##############################################################################
+
+def _get_plugin_upload_target(source, expected_plugin=None):
+    """获取传给安装器的规范文件名，ZIP 的插件名取自归档目录。"""
+    fname = os.path.basename(source.get("filename") or "")
+    stem, ext = os.path.splitext(fname)
+    ext = ext.lower()
+    if ext not in (".py", ".zip"):
+        raise ValueError("插件源码文件扩展名必须为 .py 或 .zip")
+
+    content = io.BytesIO(source["content"])
+    if ext == ".py":
+        if zipfile.is_zipfile(content):
+            raise ValueError("ZIP 插件包的文件扩展名必须为 .zip")
+        return "{}.py".format(expected_plugin or stem)
+
+    try:
+        with zipfile.ZipFile(content) as archive:
+            packages = set()
+            for entry in archive.namelist():
+                package, _, path = entry.partition("/")
+                if path == "__init__.py":
+                    packages.add(package)
+    except zipfile.BadZipFile as e:
+        raise ValueError("请上传有效的 ZIP 插件包（.zip）") from e
+
+    if len(packages) != 1:
+        raise ValueError("ZIP 必须包含且仅包含一个顶层插件入口 <插件名>/__init__.py")
+    package = packages.pop()
+    if not is_valid_plugin_name(package):
+        raise ValueError("ZIP 内的插件目录名无效")
+    if expected_plugin is not None and package != expected_plugin:
+        raise ValueError("ZIP 内的插件目录名 {} 必须与服务的插件名 {} 一致".format(
+            package, expected_plugin))
+    return "{}.zip".format(package)
+
 
 def _get_plugin_class(stem, class_name="Spawner"):
     """重新导入刚安装的 <stem>/ 包，返回其中的 Spawner 类。"""
