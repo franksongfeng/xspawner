@@ -23,6 +23,22 @@ class _NullLogger:
         return lambda *args, **kwargs: None
 
 
+def _administrator():
+    srv = object.__new__(admin.Administrator)
+    srv._logger = _NullLogger()
+    srv._config = xs.Config(id="admin", plugin="administrator", host="localhost",
+                            port=8000, access="127.0.0.1", parent="", log=True,
+                            severity="info", ssl=False, certfile="", keyfile="", additional="")
+    return srv
+
+
+def _zip_demo(source):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as archive:
+        archive.writestr("demo/__init__.py", source)
+    return buf.getvalue()
+
+
 class UploadPackageTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="xspawner-upload-test-")
@@ -134,19 +150,44 @@ class UploadPackageTests(unittest.IsolatedAsyncioTestCase):
             "requests>=2", "click[extra]>=8",
         ])
 
-    async def run_upgrade_page(self, pip_error=None):
-        srv = object.__new__(admin.Administrator)
-        srv._logger = _NullLogger()
-        srv._config = xs.Config(id="admin", plugin="administrator", host="localhost",
-                                port=8000, access="127.0.0.1", parent="", log=True,
-                                severity="info", ssl=False, certfile="", keyfile="", additional="")
+    async def test_start_page_installs_renamed_zip_under_its_package_name(self):
+        srv = _administrator()
+        srv.getValues = mock.AsyncMock(return_value={})
+        srv._start_child = mock.AsyncMock(return_value=True)
+        srv._test_child = mock.AsyncMock(return_value=True)
+        form = {
+            "id": "child", "port": 8001, "severity": "info",
+            "source": {"filename": "发布包 (1).ZIP", "content": _zip_demo("class Demo: pass\n")},
+        }
+        demo_class = type("Demo", (), {"__module__": "xspawner.plugins.demo"})
+        with mock.patch.multiple(admin, set_env=mock.DEFAULT, put_html=mock.DEFAULT,
+                                 put_error=mock.DEFAULT, put_success=mock.DEFAULT,
+                                 input=mock.DEFAULT, select=mock.DEFAULT, textarea=mock.DEFAULT,
+                                 file_upload=mock.DEFAULT, input_group=mock.AsyncMock(return_value=form)) as ui, \
+                mock.patch.object(admin, "is_port_used", return_value=False), \
+                mock.patch.object(admin, "_get_plugin_class", return_value=demo_class) as load_class, \
+                mock.patch.object(admin.Tortoise, "init_models"), \
+                mock.patch.object(xs, "_plugin_class_available", return_value=demo_class), \
+                mock.patch.dict(os.environ):
+            await xs.UiHandler.path_map["/start_service"](srv)
+
+        load_class.assert_called_once_with("demo")
+        self.assertEqual(srv._start_child.await_args.args[1]["plugin"], "demo")
+        self.assertTrue(os.path.isfile(os.path.join(self.tmp, "demo", "__init__.py")))
+        ui["put_error"].assert_not_called()
+        ui["put_success"].assert_called_once()
+
+    async def run_upgrade_page(self, pip_error=None, zip_filename=None):
+        srv = _administrator()
         child = srv._config._replace(id="child", parent="admin", plugin="demo", port=8001)
         srv.getValues = mock.AsyncMock(return_value={"child": child._asdict()})
         srv.getValue = mock.AsyncMock(return_value=child._asdict())
         srv.postJson = mock.AsyncMock(return_value={"class": "Demo"})
         srv._upgrade_child = mock.AsyncMock(return_value={"pid": 123})
         uploaded = b'# /// script\n# dependencies = ["pysmb"]\n# ///\nclass Demo: pass\n'
-        form = {"id": "child", "source": {"filename": "demo.py", "content": uploaded}}
+        if zip_filename is not None:
+            uploaded = _zip_demo(uploaded)
+        form = {"id": "child", "source": {"filename": zip_filename or "demo.py", "content": uploaded}}
         with mock.patch.multiple(admin, set_env=mock.DEFAULT, put_html=mock.DEFAULT,
                                  put_info=mock.DEFAULT, put_error=mock.DEFAULT,
                                  put_success=mock.DEFAULT, select=mock.DEFAULT,
@@ -162,6 +203,23 @@ class UploadPackageTests(unittest.IsolatedAsyncioTestCase):
         srv, ui = await self.run_upgrade_page()
         srv._upgrade_child.assert_awaited_once_with(None, {"id": "child"})
         ui["put_success"].assert_called_once()
+
+    async def test_upgrade_page_installs_renamed_zip(self):
+        srv, ui = await self.run_upgrade_page(zip_filename="发布包 (2).zip")
+        srv._upgrade_child.assert_awaited_once_with(None, {"id": "child"})
+        self.assertTrue(os.path.isfile(os.path.join(self.tmp, "demo", "__init__.py")))
+        ui["put_error"].assert_not_called()
+        ui["put_success"].assert_called_once()
+
+    def test_zip_upload_requires_zip_extension(self):
+        content = _zip_demo("class Demo: pass\n")
+        for filename in ("发布包", "发布包.txt", "发布包.py"):
+            with self.subTest(filename=filename), self.assertRaisesRegex(ValueError, r"\.zip"):
+                admin._get_plugin_upload_target({"filename": filename, "content": content})
+
+    def test_zip_extension_requires_zip_content(self):
+        with self.assertRaisesRegex(ValueError, "有效的 ZIP"):
+            admin._get_plugin_upload_target({"filename": "发布包.zip", "content": b"class Demo: pass\n"})
 
     async def test_upgrade_page_keeps_service_running_on_dependency_failure(self):
         pkg = os.path.join(self.tmp, "demo")
