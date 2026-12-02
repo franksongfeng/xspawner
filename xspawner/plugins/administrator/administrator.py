@@ -40,7 +40,6 @@ from xspawner.log import LEVELS #NOQA
 from xspawner.misc import trim_code, filter_logs, delete_file, get_similar_cls, is_port_used # NOQA
 from xspawner.constants import * # NOQA
 from xspawner.validation import is_valid_plugin_name, RESERVED_PLUGIN_NAMES
-from .encryption import _require_password
 
 ##############################################################################
 # Constants
@@ -159,9 +158,6 @@ class Administrator(Spawner): # NOQA
     @UiHandler.route("/")
     @config(theme="yeti")
     async def _(self):
-        if not await _require_password(self):
-            return
-
         set_env(title="首页", output_animation=False)
         put_html(f'<style>{CSS}</style>')
         tab_title = """
