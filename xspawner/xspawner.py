@@ -15,6 +15,7 @@ import json
 import psutil
 import importlib
 import inspect
+import math
 import ast
 import traceback
 import datetime
@@ -529,6 +530,77 @@ class ProxyHandler(tornado.web.RequestHandler):
         await self._proxy("OPTIONS")
 
 
+class Controller:
+    """调度服务实例上用 call() 标记的协程方法，时间单位为秒。"""
+
+    def __init__(self, service):
+        self._service = service
+        self._tasks = []
+        self._stopped = False
+
+    @staticmethod
+    def call(period, offset=0):
+        """标记可仅传入 self 调用的协程方法，并返回原方法。"""
+        if not math.isfinite(period) or period <= 0:
+            raise ValueError("period must be finite and greater than zero")
+        if not math.isfinite(offset) or offset < 0:
+            raise ValueError("offset must be finite and non-negative")
+
+        def decorate(method):
+            if not inspect.iscoroutinefunction(method):
+                raise TypeError("Controller.call requires an async instance method")
+            inspect.signature(method).bind(object())
+            method._controller_schedule = period, offset
+            return method
+
+        return decorate
+
+    def start(self, started_at):
+        """以服务的单调时钟启动时间为基准，启动已标记的任务。"""
+        if self._stopped or self._tasks:
+            return
+
+        # 派生类覆盖的方法以派生类声明为准，扫描时不访问实例属性。
+        methods = {}
+        for cls in reversed(type(self._service).__mro__):
+            methods.update(vars(cls))
+        for name, method in methods.items():
+            if not inspect.iscoroutinefunction(method):
+                continue
+            schedule = getattr(method, "_controller_schedule", None)
+            if schedule is None:
+                continue
+            period, offset = schedule
+            bound_method = method.__get__(self._service)
+            self._tasks.append(asyncio.create_task(
+                self._run(bound_method, period, started_at + offset),
+                name=f"Controller.{name}",
+            ))
+
+    async def _run(self, method, period, deadline):
+        loop = asyncio.get_running_loop()
+        while not self._stopped:
+            await asyncio.sleep(max(0, deadline - loop.time()))
+            try:
+                await method()
+            except Exception:
+                self._service.eLog(f"Controller {method.__name__} failed", traceback.format_exc())
+
+            # 沿用启动时的时间表，跳过执行期间错过的周期。
+            elapsed_periods = math.floor((loop.time() - deadline) / period)
+            deadline += max(1, elapsed_periods + 1) * period
+
+    async def stop(self):
+        """取消任务并等待协程完成清理。"""
+        if not self._stopped:
+            self._stopped = True
+            for task in self._tasks:
+                task.cancel()
+        if self._tasks:
+            await asyncio.gather(*self._tasks, return_exceptions=True)
+            self._tasks.clear()
+
+
 class Workerable(object):
 
     def __init__(self, config: Config, **others):
@@ -582,6 +654,7 @@ class Worker(Workerable):
     def __init__(self, config, **kwargs):
         print("__init__ BEG {} {}".format(config, kwargs))
         self._config = config
+        self._controller = Controller(self)
 
         self._fatal = False
         self._stopping = False
@@ -744,6 +817,7 @@ class Worker(Workerable):
 
 
     def start(self):
+        self._started_at = self._ioloop.asyncio_loop.time()
         self.iLog("start BEG")
         self._fatal = False
         self._stopping = False
@@ -753,6 +827,10 @@ class Worker(Workerable):
                 self._install_signal_handlers(cleanup)
                 self._run_server()
         finally:
+            try:
+                self._ioloop.run_sync(self._controller.stop)
+            except Exception:
+                self.eLog(traceback.format_exc())
             try:
                 self._ioloop.close()
             except Exception:
@@ -764,7 +842,7 @@ class Worker(Workerable):
 
     def _run_server(self):
         self._ioloop.add_callback(self.loop)
-        self._ioloop.add_callback(self.add_store)
+        self._ioloop.add_callback(self._start_store)
         self._ioloop.add_callback(self.add_route)
 
         activated = _take_activated_sockets()
@@ -826,6 +904,7 @@ class Worker(Workerable):
         if getattr(self, "_graceful_stopping", False):
             return
         self._graceful_stopping = True
+        self._ioloop.add_callback(self._controller.stop)
         self.wLog("SIGTERM received: stop accepting, drain in-flight requests")
         try:
             self._server.stop()
@@ -845,6 +924,7 @@ class Worker(Workerable):
 
         async def _finish():
             try:
+                await self._controller.stop()
                 await self.del_route()
             except Exception:
                 self.eLog(traceback.format_exc())
@@ -862,6 +942,7 @@ class Worker(Workerable):
 
         async def _shutdown():
             try:
+                await self._controller.stop()
                 await self.del_route()
             except Exception:
                 self.eLog(traceback.format_exc())
@@ -894,6 +975,11 @@ class Worker(Workerable):
 
     def getPid(self):
         return os.getpid()
+
+    async def _start_store(self):
+        await self.add_store()
+        if not (self._fatal or self._stopping or self._graceful_stopping):
+            self._controller.start(self._started_at)
 
     async def add_store(self):
         self.iLog("add_store BEG")
