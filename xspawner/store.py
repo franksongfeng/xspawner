@@ -23,11 +23,20 @@ from tortoise import Tortoise, fields, models
 from urllib.parse import quote_plus, unquote_plus
 
 from xspawner.constants import Config
+from xspawner.log import Log
 
 
 ##############################################################################
 # Constants and Variables and Functions
 ##############################################################################
+
+_logger = Log(__name__)
+
+
+def set_store_logger(logger: Log) -> None:
+    global _logger
+    _logger = logger
+
 
 def caller_module(idx=1):
     # stack[0]    caller_module() 自己
@@ -712,6 +721,98 @@ class StateModel(models.Model, metaclass=IdentifiedModel):
     # 表名不写死：由 set_state_table() 在启动时设为 t_<服务标识>，
     # 因此无需 Meta 类；若绕过 set_state_table() 直接使用，Tortoise 会用默认表名 statemodel。
     value = fields.JSONField(null=True)                 # 状态值
+
+    @classmethod
+    async def getValues(cls) -> dict:
+        """返回本服务状态表里的全部键值（含子服务配置行）。"""
+        _logger.info(f"getValues BEG table={cls._meta.db_table}")
+        try:
+            models = await cls.all()
+            rt = {m.id: m.value for m in models}
+            _logger.info(f"getValues END {len(rt)}")
+            return rt
+        except Exception as e:
+            _logger.error(f"getValues EXP: {e}")
+            return {}
+
+    @classmethod
+    async def getValue(cls, id: str):
+        """取一个键的值。"""
+        _logger.info(f"getValue BEG id={id}")
+        if not id:
+            _logger.warning("getValue: empty id")
+            return None
+        try:
+            model = await cls.get_or_none(id=id)
+            if model is None:
+                _logger.info(f"getValue END {id} no-hit")
+                return None
+            _logger.info(f"getValue END {id} type={type(model.value).__name__}")
+            return model.value
+        except Exception as e:
+            _logger.error(f"getValue EXP {id}: {e}")
+            return None
+
+    @classmethod
+    async def addValue(cls, id: str, value) -> bool:
+        """新增一个键值；键已存在时不覆盖并返回 False。"""
+        _logger.info(f"addValue BEG id={id} type={type(value).__name__}")
+        if not id:
+            _logger.warning("addValue: empty id")
+            return False
+        try:
+            await cls.create(
+                id=id,
+                value=value
+            )
+            _logger.info(f"addValue END {id} created")
+            return True
+        except Exception as e:
+            _logger.error(f"addValue EXP {id}: {e}")
+            return False
+
+    @classmethod
+    async def setValue(cls, id: str, value) -> bool:
+        """写入一个键值；键不存在时新建，存在时覆盖。"""
+        _logger.info(f"setValue BEG id={id} type={type(value).__name__}")
+        if not id:
+            _logger.warning("setValue: empty id")
+            return False
+        try:
+            model = await cls.get_or_none(id=id)
+            if model:
+                model.value = value
+                await model.save()
+                _logger.info(f"setValue END {id} updated")
+            else:
+                await cls.create(
+                    id=id,
+                    value=value
+                )
+                _logger.info(f"setValue END {id} created")
+            return True
+        except Exception as e:
+            _logger.error(f"setValue EXP {id}: {e}")
+            return False
+
+    @classmethod
+    async def delValue(cls, id: str) -> bool:
+        """删除一个键值。"""
+        _logger.info(f"delValue BEG id={id}")
+        if not id:
+            _logger.warning("delValue: empty id")
+            return False
+        try:
+            model = await cls.get_or_none(id=id)
+            if model is None:
+                _logger.info(f"delValue END {id} no-hit")
+                return False
+            await model.delete()
+            _logger.info(f"delValue END {id} deleted")
+            return True
+        except Exception as e:
+            _logger.error(f"delValue EXP {id}: {e}")
+            return False
 
 
 def set_state_table(service_id: str) -> str:

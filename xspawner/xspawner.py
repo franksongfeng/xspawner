@@ -55,6 +55,7 @@ from xspawner.constants import (
     Config, LOCAL_DB_URL, LOG_FILE, PLUGIN_DIR, PLUGIN_PKG, RES_DIR_TEMP,
 )
 from xspawner.store import open_database, config_to_dict, value_to_config, is_config_data, set_state_table, StateModel #NOQA
+from xspawner.store import set_store_logger
 from xspawner.service import open_service, close_service, get_service_status, upgrade_service # NOQA
 from xspawner.proxy import _prefix, caddy_is_running, caddy_add_route, caddy_del_route  # NOQA
 from xspawner.misc import getSSLContext, zip_folder, make_multipart_request, make_multipart_form, make_docs, parse_reply, get_file_type, is_module_available, is_port_used, getWorkDir, get_similar_cls # NOQA
@@ -575,7 +576,7 @@ class Worker(Workerable):
     # _config is immutable boot parameters for _instance
     # _ioloop is the only main event loop
     # _server is http server instance
-    # _logger is logging instance
+    # _logger is a Log instance
     # _instance is xspawner singleton service
 
     def __init__(self, config, **kwargs):
@@ -600,6 +601,7 @@ class Worker(Workerable):
             self.getLogFile(),
             config.severity
         )
+        set_store_logger(self._logger)
 
         handlers = []
         # user handlers are prior
@@ -942,95 +944,19 @@ class Worker(Workerable):
         return self._config
 
     async def getValues(self) -> dict:
-        """返回本服务状态表里的全部键值（含子服务配置行）。"""
-        self.iLog(f"getValues BEG service={self._config.id}")
-        try:
-            models = await StateModel.all()
-            rt = {m.id: m.value for m in models}
-            self.iLog(f"getValues END {len(rt)}")
-            return rt
-        except Exception as e:
-            self.eLog(f"getValues EXP: {e}")
-            return {}
+        return await StateModel.getValues()
 
     async def getValue(self, id: str):
-        """取一个键的值；键是本服务自己时返回自身配置。"""
-        self.iLog(f"getValue BEG id={id}")
-        if not id:
-            self.wLog("getValue: empty id")
-            return None
-        if id == self._config.id:
-            self.iLog("getValue END self")
-            return self._config._asdict()
-        try:
-            model = await StateModel.get_or_none(id=id)
-            if model is None:
-                self.iLog(f"getValue END {id} no-hit")
-                return None
-            self.iLog(f"getValue END {id} type={type(model.value).__name__}")
-            return model.value
-        except Exception as e:
-            self.eLog(f"getValue EXP {id}: {e}")
-            return None
-
+        return await StateModel.getValue(id)
 
     async def addValue(self, id: str, value) -> bool:
-        """新增一个键值；键已存在时不覆盖并返回 False。"""
-        self.iLog(f"addValue BEG id={id} type={type(value).__name__}")
-        if not id:
-            self.wLog("addValue: empty id")
-            return False
-        try:
-            await StateModel.create(
-                id=id,
-                value=value
-            )
-            self.iLog(f"addValue END {id} created")
-            return True
-        except Exception as e:
-            self.eLog(f"addValue EXP {id}: {e}")
-            return False
+        return await StateModel.addValue(id, value)
 
     async def setValue(self, id: str, value) -> bool:
-        """写入一个键值；键不存在时新建，存在时覆盖。"""
-        self.iLog(f"setValue BEG id={id} type={type(value).__name__}")
-        if not id:
-            self.wLog("setValue: empty id")
-            return False
-        try:
-            model = await StateModel.get_or_none(id=id)
-            if model:
-                model.value = value
-                await model.save()
-                self.iLog(f"setValue END {id} updated")
-            else:
-                await StateModel.create(
-                    id=id,
-                    value=value
-                )
-                self.iLog(f"setValue END {id} created")
-            return True
-        except Exception as e:
-            self.eLog(f"setValue EXP {id}: {e}")
-            return False
+        return await StateModel.setValue(id, value)
 
     async def delValue(self, id: str) -> bool:
-        """删除一个键值。"""
-        self.iLog(f"delValue BEG id={id}")
-        if not id:
-            self.wLog("delValue: empty id")
-            return False
-        try:
-            model = await StateModel.get_or_none(id=id)
-            if model is None:
-                self.iLog(f"delValue END {id} no-hit")
-                return False
-            await model.delete()
-            self.iLog(f"delValue END {id} deleted")
-            return True
-        except Exception as e:
-            self.eLog(f"delValue EXP {id}: {e}")
-            return False
+        return await StateModel.delValue(id)
 
 
     # 所有子类共享单例

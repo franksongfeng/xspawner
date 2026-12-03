@@ -42,16 +42,16 @@ class JsonHTTPHandler(HTTPHandler):
 class Log(logging.Logger):
     """
     自定义日志记录器，继承自 logging.Logger
-    支持将日志写入本地文件（RotatingFileHandler）或通过 HTTP 服务发送（AsyncJSONHttpHandler）
+    支持将日志写入本地文件或通过 HTTP 发送，也可以沿用应用的日志配置。
     """
 
-    def __init__(self, name: str, category: str, recorder: str, severity: str = "info"):
+    def __init__(self, name: str, category: str = None, recorder: str = None, severity: str = "info"):
         """
         初始化 Log 实例
 
         Args:
             name: 日志记录器名称，将作为 system 字段的值
-            category: 日志存储类型，支持 'file' 或 'http'
+            category: 日志存储类型，支持 'file' 或 'http'，省略时沿用应用的日志配置
             recorder: 日志存储地址
                 - file: 文件路径
                 - http: HTTP/HTTPS 服务 URL
@@ -59,6 +59,10 @@ class Log(logging.Logger):
         """
         # 调用父类初始化
         super().__init__(name)
+
+        if category is None and recorder is None:
+            self.parent = logging.getLogger(name)
+            return
 
         # 设置日志级别
         self.setLevel(LEVELS.get(severity, logging.DEBUG))
