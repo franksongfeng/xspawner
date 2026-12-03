@@ -545,16 +545,16 @@ class Workerable(object):
     async def getValues(self):
         raise NotImplementedError
 
-    async def getValue(self, key):
+    async def getValue(self, id):
         raise NotImplementedError
 
-    async def addValue(self, key, value):
+    async def addValue(self, id, value):
         raise NotImplementedError
 
-    async def setValue(self, key, value):
+    async def setValue(self, id, value):
         raise NotImplementedError
 
-    async def delValue(self, key):
+    async def delValue(self, id):
         raise NotImplementedError
 
     async def postJson(self, url, jdata, timeout):
@@ -762,7 +762,7 @@ class Worker(Workerable):
 
     def _run_server(self):
         self._ioloop.add_callback(self.loop)
-        self._ioloop.add_callback(self.add_kvs)
+        self._ioloop.add_callback(self.add_store)
         self._ioloop.add_callback(self.add_route)
 
         activated = _take_activated_sockets()
@@ -893,8 +893,8 @@ class Worker(Workerable):
     def getPid(self):
         return os.getpid()
 
-    async def add_kvs(self):
-        self.iLog("add_kvs BEG")
+    async def add_store(self):
+        self.iLog("add_store BEG")
         try:
             connection_str = LOCAL_DB_URL
             extra_model_mod = "{}.{}".format(PLUGIN_PKG, self._config.plugin)
@@ -903,10 +903,10 @@ class Worker(Workerable):
             await open_database(connection_str, extra_model_mod)
             # 服务自身的配置在 self._config 中；
             # 子服务的配置由父服务（一般是 administrator）创建时写入状态表。
-            self.iLog("add_kvs END")
+            self.iLog("add_store END")
         except Exception as e:
-            self.eLog(f"add_kvs raise {e}")
-            self.cLog("add_kvs failed, no db => fatal")
+            self.eLog(f"add_store raise {e}")
+            self.cLog("add_store failed, no db => fatal")
             self._fatal = True
             self._server.stop()
             self._ioloop.stop()
@@ -953,83 +953,83 @@ class Worker(Workerable):
             self.eLog(f"getValues EXP: {e}")
             return {}
 
-    async def getValue(self, key: str):
+    async def getValue(self, id: str):
         """取一个键的值；键是本服务自己时返回自身配置。"""
-        self.iLog(f"getValue BEG key={key}")
-        if not key:
-            self.wLog("getValue: empty key")
+        self.iLog(f"getValue BEG id={id}")
+        if not id:
+            self.wLog("getValue: empty id")
             return None
-        if key == self._config.id:
+        if id == self._config.id:
             self.iLog("getValue END self")
             return self._config._asdict()
         try:
-            model = await StateModel.get_or_none(id=key)
+            model = await StateModel.get_or_none(id=id)
             if model is None:
-                self.iLog(f"getValue END {key} no-hit")
+                self.iLog(f"getValue END {id} no-hit")
                 return None
-            self.iLog(f"getValue END {key} type={type(model.value).__name__}")
+            self.iLog(f"getValue END {id} type={type(model.value).__name__}")
             return model.value
         except Exception as e:
-            self.eLog(f"getValue EXP {key}: {e}")
+            self.eLog(f"getValue EXP {id}: {e}")
             return None
 
 
-    async def addValue(self, key: str, value) -> bool:
+    async def addValue(self, id: str, value) -> bool:
         """新增一个键值；键已存在时不覆盖并返回 False。"""
-        self.iLog(f"addValue BEG key={key} type={type(value).__name__}")
-        if not key:
-            self.wLog("addValue: empty key")
+        self.iLog(f"addValue BEG id={id} type={type(value).__name__}")
+        if not id:
+            self.wLog("addValue: empty id")
             return False
         try:
             await StateModel.create(
-                id=key,
+                id=id,
                 value=value
             )
-            self.iLog(f"addValue END {key} created")
+            self.iLog(f"addValue END {id} created")
             return True
         except Exception as e:
-            self.eLog(f"addValue EXP {key}: {e}")
+            self.eLog(f"addValue EXP {id}: {e}")
             return False
 
-    async def setValue(self, key: str, value) -> bool:
+    async def setValue(self, id: str, value) -> bool:
         """写入一个键值；键不存在时新建，存在时覆盖。"""
-        self.iLog(f"setValue BEG key={key} type={type(value).__name__}")
-        if not key:
-            self.wLog("setValue: empty key")
+        self.iLog(f"setValue BEG id={id} type={type(value).__name__}")
+        if not id:
+            self.wLog("setValue: empty id")
             return False
         try:
-            model = await StateModel.get_or_none(id=key)
+            model = await StateModel.get_or_none(id=id)
             if model:
                 model.value = value
                 await model.save()
-                self.iLog(f"setValue END {key} updated")
+                self.iLog(f"setValue END {id} updated")
             else:
                 await StateModel.create(
-                    id=key,
+                    id=id,
                     value=value
                 )
-                self.iLog(f"setValue END {key} created")
+                self.iLog(f"setValue END {id} created")
             return True
         except Exception as e:
-            self.eLog(f"setValue EXP {key}: {e}")
+            self.eLog(f"setValue EXP {id}: {e}")
             return False
 
-    async def delValue(self, key: str) -> bool:
+    async def delValue(self, id: str) -> bool:
         """删除一个键值。"""
-        self.iLog(f"delValue BEG key={key}")
-        if not key:
-            self.wLog("delValue: empty key")
+        self.iLog(f"delValue BEG id={id}")
+        if not id:
+            self.wLog("delValue: empty id")
             return False
         try:
-            model = await StateModel.get_or_none(id=key)
+            model = await StateModel.get_or_none(id=id)
             if model is None:
-                self.iLog(f"delValue END {key} no-hit")
+                self.iLog(f"delValue END {id} no-hit")
                 return False
             await model.delete()
-            self.iLog(f"delValue END {key} deleted")
+            self.iLog(f"delValue END {id} deleted")
             return True
         except Exception as e:
-            self.eLog(f"delValue EXP {key}: {e}")
+            self.eLog(f"delValue EXP {id}: {e}")
             return False
 
 

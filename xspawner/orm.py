@@ -659,7 +659,7 @@ def backup_database(conn: str, outfile: str = None) -> bool:
 # ============================================================================
 
 # 有键模型
-class KeyedModel(models.ModelMeta):
+class IdentifiedModel(models.ModelMeta):
     def __new__(cls, name, bases, attrs):
         if "id" not in attrs:
             attrs['id'] = fields.CharField(max_length=255, pk=True)
@@ -671,7 +671,7 @@ class KeyedModel(models.ModelMeta):
 
 
 # 层次模型
-class TieredModel(KeyedModel):
+class TieredModel(IdentifiedModel):
     def __new__(cls, name, bases, attrs):
 
         meta_class = attrs.get("Meta")
@@ -702,13 +702,13 @@ class TieredModel(KeyedModel):
 
 
 # 状态模型
-# 一行一个键：id 就是键（主键由 KeyedModel 提供）。
+# 一行一个键：id 就是键（主键由 IdentifiedModel 提供）。
 # 表名在服务启动时由 set_state_table() 设为 t_<服务标识>，
 # 因此每个服务实例在共用的 <cluster>.db 里都有自己的一张状态表。
 # value 有两种含义，按数据形状识别，不使用任何保留键：
 #   1) 服务配置行：对于 Administrator 服务，value 是子服务的配置数据，id 为子服务标识；由 Administrator 服务创建子服务时写入
 #   2) 普通状态行：对于其他服务，value 是任意 JSON 状态，id 就是状态键；由服务自己读写
-class StateModel(models.Model, metaclass=KeyedModel):
+class StateModel(models.Model, metaclass=IdentifiedModel):
     # 表名不写死：由 set_state_table() 在启动时设为 t_<服务标识>，
     # 因此无需 Meta 类；若绕过 set_state_table() 直接使用，Tortoise 会用默认表名 statemodel。
     value = fields.JSONField(null=True)                 # 状态值
