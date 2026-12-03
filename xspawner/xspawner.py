@@ -1394,11 +1394,13 @@ class Spawner(Worker): # NOQA
             self.eLog("Error: duplicated port {}".format(child_port))
             return False
 
-        values = await self.getValues()
-        for key, value in values.items():
-            if key == child_id:
-                self.eLog("Error: duplicated id {}".format(child_id))
-                return False
+        # 任意状态记录都可能占用主键，只有子服务配置才占用端口。
+        if await StateModel.exists(id=child_id):
+            self.eLog("Error: duplicated id {}".format(child_id))
+            return False
+
+        values = await self.getValues(tag="Config")
+        for value in values.values():
             if is_config_data(value) and value.get("port") == child_port:
                 self.eLog("Error: duplicated port {}".format(child_port))
                 return False
