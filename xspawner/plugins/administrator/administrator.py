@@ -35,11 +35,10 @@ from xspawner.xspawner import (
     PluginDependencyError, Spawner, UiHandler, _get_script_requirements,
     _install_requirements,
 )
-from xspawner.store import is_config_data #NOQA
 from xspawner.log import LEVELS #NOQA
 from xspawner.misc import trim_code, filter_logs, delete_file, get_similar_cls, is_port_used # NOQA
 from xspawner.constants import * # NOQA
-from xspawner.validation import is_valid_plugin_name, RESERVED_PLUGIN_NAMES
+from xspawner.validation import is_valid_plugin_name, is_valid_port, RESERVED_PLUGIN_NAMES
 
 ##############################################################################
 # Constants
@@ -119,8 +118,8 @@ class Administrator(Spawner): # NOQA
             # 主服务：内存里已有
             data = self._config._asdict()
         else:
-            value = await self.getValue(srv_id)
-            if not is_config_data(value):
+            value = await self.getValue(srv_id, tag="Config")
+            if not isinstance(value, dict) or not is_valid_port(value.get("port")):
                 toast(f'服务 {srv_id} 不存在', color='error')
                 return
             child_addr = self.getLocalAddr(value.get("port"))
@@ -185,7 +184,8 @@ class Administrator(Spawner): # NOQA
         # 避免首页在渲染表格前被一个死服务阻塞。
         values = await self.getValues(tag="Config")
         children = [k for k, v in values.items()
-                    if is_config_data(v) and v.get("parent") == self._config.id]
+                    if isinstance(v, dict) and v.get("parent") == self._config.id
+                    and is_valid_port(v.get("port"))]
 
         async def _child_row(child_id, value):
             child_addr = self.getLocalAddr(value.get("port"))
@@ -444,7 +444,7 @@ class Administrator(Spawner): # NOQA
         values = await self.getValues(tag="Config")
         children = sorted(
             k for k, v in values.items()
-            if is_config_data(v) and v.get("parent") == self._config.id)
+            if isinstance(v, dict) and v.get("parent") == self._config.id)
         if not children:
             put_info("当前没有已登记的子服务可更新。")
             put_link("返回首页", url="{}/".format(self.getAddr()))
@@ -488,8 +488,8 @@ class Administrator(Spawner): # NOQA
         if not source:
             put_error("请上传插件源码")
             return
-        value = await self.getValue(srv_id)
-        if not is_config_data(value):
+        value = await self.getValue(srv_id, tag="Config")
+        if not isinstance(value, dict) or not is_valid_port(value.get("port")):
             put_error("服务 {} 的登记信息不存在".format(srv_id))
             return
         plugin = value.get("plugin") or ""
@@ -557,7 +557,7 @@ class Administrator(Spawner): # NOQA
 
         values = await self.getValues(tag="Config")
         children = [k for k, v in values.items()
-                    if is_config_data(v) and v.get("parent") == self._config.id]
+                    if isinstance(v, dict) and v.get("parent") == self._config.id]
         def select_server(set_value):
             def set_value_and_close_popup(v):
                 set_value(v)
@@ -590,8 +590,8 @@ class Administrator(Spawner): # NOQA
             put_error("Cannot stop the current service itself")
             return
 
-        value = await self.getValue(data["id"])
-        if not is_config_data(value):
+        value = await self.getValue(data["id"], tag="Config")
+        if not isinstance(value, dict):
             put_error("Server '{}' not found".format(data["id"]))
             return
 
@@ -600,7 +600,7 @@ class Administrator(Spawner): # NOQA
         srvpid = "-"
 
         # 子服务可能已经停止：拿不到 /get_info 时仍继续停服和移除登记。
-        if srvport:
+        if is_valid_port(srvport):
             srvaddr = self.getLocalAddr(srvport)
             try:
                 res = await self.postJson(
@@ -839,9 +839,8 @@ class Administrator(Spawner): # NOQA
             values = await self.getValues(tag="Config")
             seen = set()
             for child_id, value in values.items():
-                if not is_config_data(value):
-                    continue
-                if value.get("parent") != self._config.id:
+                if (not isinstance(value, dict) or value.get("parent") != self._config.id
+                        or not is_valid_port(value.get("port"))):
                     continue
                 if child_id == self._config.id:
                     continue

@@ -54,7 +54,7 @@ from xspawner.log import Log # NOQA
 from xspawner.constants import (
     Config, LOCAL_DB_URL, LOG_FILE, PLUGIN_DIR, PLUGIN_PKG, RES_DIR_TEMP,
 )
-from xspawner.store import open_database, config_to_dict, value_to_config, is_config_data, set_state_table, StateModel #NOQA
+from xspawner.store import open_database, config_to_dict, value_to_config, set_state_table, StateModel #NOQA
 from xspawner.store import set_store_logger
 from xspawner.service import open_service, close_service, get_service_status, upgrade_service # NOQA
 from xspawner.proxy import _prefix, caddy_is_running, caddy_add_route, caddy_del_route  # NOQA
@@ -475,8 +475,8 @@ class ProxyHandler(tornado.web.RequestHandler):
         gInstance.iLog(f"ProxyHandler._proxy BEG {method} {self.path_args} use_caddy={gInstance.use_caddy()}")
         srv_id = self.path_args[0]
         rest = self.path_args[1] or ""
-        value = await gInstance.getValue(srv_id)
-        if not is_config_data(value):
+        value = await gInstance.getValue(srv_id, tag="Config")
+        if not isinstance(value, dict) or not is_valid_port(value.get("port")):
             self.set_status(404)
             self.write("Not Found Config of {srv_id}")
             return
@@ -1089,7 +1089,7 @@ class Spawner(Worker): # NOQA
     async def _get_children(self, headers: dict, data: dict):
         values = await self.getValues(tag="Config")
         ids = [k for k, v in values.items()
-               if is_config_data(v) and v.get("parent") == self._config.id]
+               if isinstance(v, dict) and v.get("parent") == self._config.id]
         self.iLog("{}::_get_children END {}".format(self.__class__.__name__, ids))
         return ids
 
@@ -1106,18 +1106,25 @@ class Spawner(Worker): # NOQA
             return False
 
         if child_id == self._config.id:
-            # getValue 对本服务 id 返回 self._config 的 JSON，若放行会重启自身
             self.eLog(f"Failed to start child, id equals self: {child_id}")
             return False
 
-        value = await self.getValue(child_id)
-        if is_config_data(value):
-            child_config = value_to_config(value)
+        value = await self.getValue(child_id, tag="Config")
+        registered = value is not None
+        if registered:
+            try:
+                child_config = value_to_config(value)
+            except TypeError:
+                self.eLog(f"Failed to start child, invalid stored config for {child_id}")
+                return False
         elif all(name in data for name in Config._fields):
             # /start_child 只有 {"id": ...} 时，该 id 必须已在状态表里登记；
             # 只有带完整 Config 字段的请求（/start_service、/deploy_child）才允许新建，
             # 否则会用父服务的端口/插件拼出一个假服务写进 systemd。
             # 旧版本客户端可能仍带已删除的字段（如 libs），这里只取当前字段。
+            if await StateModel.exists(id=child_id):
+                self.eLog(f"Failed to start child, duplicated id {child_id}")
+                return False
             fields = {k: v for k, v in data.items() if k in Config._fields}
             child_config = self._config._replace(**fields)._replace(parent=self._config.id)
         else:
@@ -1156,11 +1163,11 @@ class Spawner(Worker): # NOQA
         # 子服务不再自己写库，由父服务（一般是 administrator）在启动成功后登记。
         # 只登记带了完整 Config 字段的请求（如 /start_service、/deploy_child），
         # 避免 /start_child {"id": ...} 这类部分请求把拼出来的配置写进库。
-        if not is_config_data(value) and all(name in data for name in Config._fields):
+        if not registered:
             expected = config_to_dict(child_config)
             if not await self.addValue(child_id, expected, tag="Config"):
                 # 并发请求可能已登记同一配置，回读确认后才能报告成功。
-                if await self.getValue(child_id) != expected:
+                if await self.getValue(child_id, tag="Config") != expected:
                     self.eLog(f"child {child_id} is running but its registration could not be confirmed")
                     return False
 
@@ -1207,11 +1214,12 @@ class Spawner(Worker): # NOQA
             self.eLog("Failed to upgrade child, id equals self")
             return False
 
-        value = await self.getValue(child_id)
-        if not is_config_data(value):
+        value = await self.getValue(child_id, tag="Config")
+        try:
+            child_config = value_to_config(value)
+        except TypeError:
             self.eLog(f"Failed to upgrade child, no config for {child_id}")
             return False
-        child_config = value_to_config(value)
 
         if not is_valid_service_id(child_config.id) \
                 or not is_valid_plugin_name(child_config.plugin) \
@@ -1302,9 +1310,9 @@ class Spawner(Worker): # NOQA
             self.eLog(f"Failed to stop child, id equals self: {child_id}")
             return False
 
-        value = await self.getValue(child_id)
+        value = await self.getValue(child_id, tag="Config")
 
-        if is_config_data(value):
+        if isinstance(value, dict) and is_valid_port(value.get("port")):
             # close sub systemd service
             child_addr = self.getLocalAddr(value.get("port"))
             try:
@@ -1401,7 +1409,7 @@ class Spawner(Worker): # NOQA
 
         values = await self.getValues(tag="Config")
         for value in values.values():
-            if is_config_data(value) and value.get("port") == child_port:
+            if isinstance(value, dict) and value.get("port") == child_port:
                 self.eLog("Error: duplicated port {}".format(child_port))
                 return False
 

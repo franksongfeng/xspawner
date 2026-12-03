@@ -714,9 +714,8 @@ class TieredModel(IdentifiedModel):
 # 一行一个键：id 就是键（主键由 IdentifiedModel 提供）。
 # 表名在服务启动时由 set_state_table() 设为 t_<服务标识>，
 # 因此每个服务实例在共用的 <cluster>.db 里都有自己的一张状态表。
-# value 有两种含义，按数据形状识别，不使用任何保留键：
-#   1) 服务配置行：对于 Administrator 服务，value 是子服务的配置数据，id 为子服务标识；由 Administrator 服务创建子服务时写入
-#   2) 普通状态行：对于其他服务，value 是任意 JSON 状态，id 就是状态键；由服务自己读写
+# tag 为 Config 时，value 是由父服务登记的子服务配置，id 为子服务标识。
+# 普通状态的 value 是任意 JSON 数据，由服务自己读写。
 class StateModel(models.Model, metaclass=IdentifiedModel):
     # 表名不写死：由 set_state_table() 在启动时设为 t_<服务标识>，
     # 因此无需 Meta 类；若绕过 set_state_table() 直接使用，Tortoise 会用默认表名 statemodel。
