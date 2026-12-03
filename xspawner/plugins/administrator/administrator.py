@@ -879,7 +879,7 @@ class Administrator(Spawner): # NOQA
             self.eLog("close_service({}) failed: {}: {}".format(
                 child_id, type(e).__name__, e))
             return
-        if await self.delValue(child_id):
+        if await self.delValue(child_id, tag="Config"):
             self._child_failures.pop(child_id, None)
             self.wLog("dead child {} removed from state".format(child_id))
         else:

@@ -721,7 +721,7 @@ class StateModel(models.Model, metaclass=IdentifiedModel):
     # 表名不写死：由 set_state_table() 在启动时设为 t_<服务标识>，
     # 因此无需 Meta 类；若绕过 set_state_table() 直接使用，Tortoise 会用默认表名 statemodel。
     value = fields.JSONField(null=True)                 # 状态值
-    tag = fields.CharField(max_length=255, null=True)
+    tag = fields.CharField(max_length=255, null=True, db_index=True)
 
     @classmethod
     async def getValues(cls, tag=None) -> dict:
@@ -740,14 +740,17 @@ class StateModel(models.Model, metaclass=IdentifiedModel):
             return {}
 
     @classmethod
-    async def getValue(cls, id: str):
-        """取一个键的值。"""
+    async def getValue(cls, id: str, tag=None):
+        """按 id 取值，指定非空标签时还需匹配标签。"""
         _logger.info(f"getValue BEG id={id}")
         if not id:
             _logger.warning("getValue: empty id")
             return None
         try:
-            model = await cls.get_or_none(id=id)
+            filters = {"id": id}
+            if tag:
+                filters["tag"] = tag
+            model = await cls.get_or_none(**filters)
             if model is None:
                 _logger.info(f"getValue END {id} no-hit")
                 return None
@@ -777,8 +780,8 @@ class StateModel(models.Model, metaclass=IdentifiedModel):
             return False
 
     @classmethod
-    async def setValue(cls, id: str, value) -> bool:
-        """写入一个键值；键不存在时新建，存在时覆盖。"""
+    async def setValue(cls, id: str, value, tag=None) -> bool:
+        """新建或更新键值，tag 为 None 时保留已有标签。"""
         _logger.info(f"setValue BEG id={id} type={type(value).__name__}")
         if not id:
             _logger.warning("setValue: empty id")
@@ -787,12 +790,17 @@ class StateModel(models.Model, metaclass=IdentifiedModel):
             model = await cls.get_or_none(id=id)
             if model:
                 model.value = value
-                await model.save()
+                update_fields = ["value"]
+                if tag is not None:
+                    model.tag = tag
+                    update_fields.append("tag")
+                await model.save(update_fields=update_fields)
                 _logger.info(f"setValue END {id} updated")
             else:
                 await cls.create(
                     id=id,
-                    value=value
+                    value=value,
+                    tag=tag,
                 )
                 _logger.info(f"setValue END {id} created")
             return True
@@ -801,18 +809,19 @@ class StateModel(models.Model, metaclass=IdentifiedModel):
             return False
 
     @classmethod
-    async def delValue(cls, id: str) -> bool:
-        """删除一个键值。"""
+    async def delValue(cls, id: str, tag=None) -> bool:
+        """按 id 删除键值，指定非空标签时还需匹配标签。"""
         _logger.info(f"delValue BEG id={id}")
         if not id:
             _logger.warning("delValue: empty id")
             return False
         try:
-            model = await cls.get_or_none(id=id)
-            if model is None:
+            filters = {"id": id}
+            if tag:
+                filters["tag"] = tag
+            if not await cls.filter(**filters).delete():
                 _logger.info(f"delValue END {id} no-hit")
                 return False
-            await model.delete()
             _logger.info(f"delValue END {id} deleted")
             return True
         except Exception as e:

@@ -546,16 +546,16 @@ class Workerable(object):
     async def getValues(self, tag=None):
         raise NotImplementedError
 
-    async def getValue(self, id):
+    async def getValue(self, id, tag=None):
         raise NotImplementedError
 
     async def addValue(self, id, value, tag=None):
         raise NotImplementedError
 
-    async def setValue(self, id, value):
+    async def setValue(self, id, value, tag=None):
         raise NotImplementedError
 
-    async def delValue(self, id):
+    async def delValue(self, id, tag=None):
         raise NotImplementedError
 
     async def postJson(self, url, jdata, timeout):
@@ -946,17 +946,17 @@ class Worker(Workerable):
     async def getValues(self, tag=None) -> dict:
         return await StateModel.getValues(tag=tag)
 
-    async def getValue(self, id: str):
-        return await StateModel.getValue(id)
+    async def getValue(self, id: str, tag=None):
+        return await StateModel.getValue(id, tag=tag)
 
     async def addValue(self, id: str, value, tag=None) -> bool:
         return await StateModel.addValue(id, value, tag=tag)
 
-    async def setValue(self, id: str, value) -> bool:
-        return await StateModel.setValue(id, value)
+    async def setValue(self, id: str, value, tag=None) -> bool:
+        return await StateModel.setValue(id, value, tag=tag)
 
-    async def delValue(self, id: str) -> bool:
-        return await StateModel.delValue(id)
+    async def delValue(self, id: str, tag=None) -> bool:
+        return await StateModel.delValue(id, tag=tag)
 
 
     # 所有子类共享单例
@@ -1087,7 +1087,7 @@ class Spawner(Worker): # NOQA
 
     @ApiHandler.route("/get_children")
     async def _get_children(self, headers: dict, data: dict):
-        values = await self.getValues()
+        values = await self.getValues(tag="Config")
         ids = [k for k, v in values.items()
                if is_config_data(v) and v.get("parent") == self._config.id]
         self.iLog("{}::_get_children END {}".format(self.__class__.__name__, ids))
@@ -1158,7 +1158,7 @@ class Spawner(Worker): # NOQA
         # 避免 /start_child {"id": ...} 这类部分请求把拼出来的配置写进库。
         if not is_config_data(value) and all(name in data for name in Config._fields):
             expected = config_to_dict(child_config)
-            if not await self.addValue(child_id, expected):
+            if not await self.addValue(child_id, expected, tag="Config"):
                 # 并发请求可能已登记同一配置，回读确认后才能报告成功。
                 if await self.getValue(child_id) != expected:
                     self.eLog(f"child {child_id} is running but its registration could not be confirmed")
@@ -1330,7 +1330,7 @@ class Spawner(Worker): # NOQA
 
         # close systemed service
         if close_service(child_id):
-            if await self.delValue(child_id):
+            if await self.delValue(child_id, tag="Config"):
                 self.iLog(f"successfully rm value {child_id}")
             else:
                 self.eLog(f"failed to rm value {child_id}!")
@@ -1421,7 +1421,7 @@ class Spawner(Worker): # NOQA
             port=child_port
         )
 
-        if not await self.addValue(child_config.id, config_to_dict(child_config)):
+        if not await self.addValue(child_config.id, config_to_dict(child_config), tag="Config"):
             self.eLog("Error: failed to add value {}".format(child_id))
             return False
 
@@ -1435,7 +1435,7 @@ class Spawner(Worker): # NOQA
             # 无论 _start_child 返回 False 还是抛异常，都清掉刚写入的配置，
             # 避免状态表里留下没有对应服务的记录。
             if not (rt and isinstance(rt, dict)):
-                if await self.delValue(child_id):
+                if await self.delValue(child_id, tag="Config"):
                     self.iLog("deploy_child: cleaned value {}".format(child_id))
                 else:
                     self.eLog("deploy_child: failed to clean value {}".format(child_id))
