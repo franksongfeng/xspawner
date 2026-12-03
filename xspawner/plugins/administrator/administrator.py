@@ -35,7 +35,7 @@ from xspawner.xspawner import (
     PluginDependencyError, Spawner, UiHandler, _get_script_requirements,
     _install_requirements,
 )
-from xspawner.orm import is_config_data #NOQA
+from xspawner.store import is_config_data #NOQA
 from xspawner.log import LEVELS #NOQA
 from xspawner.misc import trim_code, filter_logs, delete_file, get_similar_cls, is_port_used # NOQA
 from xspawner.constants import * # NOQA

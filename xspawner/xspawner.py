@@ -54,7 +54,7 @@ from xspawner.log import Log # NOQA
 from xspawner.constants import (
     Config, LOCAL_DB_URL, LOG_FILE, PLUGIN_DIR, PLUGIN_PKG, RES_DIR_TEMP,
 )
-from xspawner.orm import open_database, config_to_dict, value_to_config, is_config_data, set_state_table, StateModel #NOQA
+from xspawner.store import open_database, config_to_dict, value_to_config, is_config_data, set_state_table, StateModel #NOQA
 from xspawner.service import open_service, close_service, get_service_status, upgrade_service # NOQA
 from xspawner.proxy import _prefix, caddy_is_running, caddy_add_route, caddy_del_route  # NOQA
 from xspawner.misc import getSSLContext, zip_folder, make_multipart_request, make_multipart_form, make_docs, parse_reply, get_file_type, is_module_available, is_port_used, getWorkDir, get_similar_cls # NOQA

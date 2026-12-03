@@ -4,7 +4,7 @@ from unittest import mock
 
 from tornado.ioloop import IOLoop
 
-from xspawner import orm
+from xspawner import store
 
 
 class DropDatabaseTests(unittest.IsolatedAsyncioTestCase):
@@ -22,18 +22,18 @@ class DropDatabaseTests(unittest.IsolatedAsyncioTestCase):
         async def close():
             steps.append("closed")
 
-        with mock.patch.object(orm, "backup_database", side_effect=backup), \
-                mock.patch.object(orm, "close_database", side_effect=close), \
-                mock.patch.object(orm, "_drop_sqlite_database",
+        with mock.patch.object(store, "backup_database", side_effect=backup), \
+                mock.patch.object(store, "close_database", side_effect=close), \
+                mock.patch.object(store, "_drop_sqlite_database",
                                   side_effect=lambda file: steps.append("deleted")):
-            await orm.drop_database("sqlite://test.db")
+            await store.drop_database("sqlite://test.db")
         self.assertEqual(steps, ["backed up", "closed", "deleted"])
 
     async def test_backup_error_aborts_drop(self):
-        with mock.patch.object(orm, "backup_database", side_effect=RuntimeError("backup failed")), \
-                mock.patch.object(orm, "close_database") as close, \
-                mock.patch.object(orm, "_drop_sqlite_database") as drop:
+        with mock.patch.object(store, "backup_database", side_effect=RuntimeError("backup failed")), \
+                mock.patch.object(store, "close_database") as close, \
+                mock.patch.object(store, "_drop_sqlite_database") as drop:
             with self.assertRaisesRegex(RuntimeError, "backup failed"):
-                await orm.drop_database("sqlite://test.db")
+                await store.drop_database("sqlite://test.db")
         close.assert_not_awaited()
         drop.assert_not_called()
