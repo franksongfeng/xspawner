@@ -183,7 +183,7 @@ class Administrator(Spawner): # NOQA
 
         # 子服务信息并发查询：某个子服务已停止/失联时只影响它自己那行，
         # 避免首页在渲染表格前被一个死服务阻塞。
-        values = await self.getValues()
+        values = await self.getValues(tag="Config")
         children = [k for k, v in values.items()
                     if is_config_data(v) and v.get("parent") == self._config.id]
 
@@ -441,7 +441,7 @@ class Administrator(Spawner): # NOQA
         set_env(title="更新服务", output_animation=False)
         put_html(f'<style>{CSS}</style>')
 
-        values = await self.getValues()
+        values = await self.getValues(tag="Config")
         children = sorted(
             k for k, v in values.items()
             if is_config_data(v) and v.get("parent") == self._config.id)
@@ -555,7 +555,7 @@ class Administrator(Spawner): # NOQA
     @config(theme="yeti")
     async def _stop_service(self):
 
-        values = await self.getValues()
+        values = await self.getValues(tag="Config")
         children = [k for k, v in values.items()
                     if is_config_data(v) and v.get("parent") == self._config.id]
         def select_server(set_value):
@@ -836,7 +836,7 @@ class Administrator(Spawner): # NOQA
             return
         self._reaping = True
         try:
-            values = await self.getValues()
+            values = await self.getValues(tag="Config")
             seen = set()
             for child_id, value in values.items():
                 if not is_config_data(value):
