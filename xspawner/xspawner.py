@@ -543,13 +543,13 @@ class Workerable(object):
     def getConfig(self):
         raise NotImplementedError
 
-    async def getValues(self):
+    async def getValues(self, tag=None):
         raise NotImplementedError
 
     async def getValue(self, id):
         raise NotImplementedError
 
-    async def addValue(self, id, value):
+    async def addValue(self, id, value, tag=None):
         raise NotImplementedError
 
     async def setValue(self, id, value):
@@ -943,14 +943,14 @@ class Worker(Workerable):
         """返回实例内部的配置元组 self._config。"""
         return self._config
 
-    async def getValues(self) -> dict:
-        return await StateModel.getValues()
+    async def getValues(self, tag=None) -> dict:
+        return await StateModel.getValues(tag=tag)
 
     async def getValue(self, id: str):
         return await StateModel.getValue(id)
 
-    async def addValue(self, id: str, value) -> bool:
-        return await StateModel.addValue(id, value)
+    async def addValue(self, id: str, value, tag=None) -> bool:
+        return await StateModel.addValue(id, value, tag=tag)
 
     async def setValue(self, id: str, value) -> bool:
         return await StateModel.setValue(id, value)

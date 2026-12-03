@@ -721,13 +721,17 @@ class StateModel(models.Model, metaclass=IdentifiedModel):
     # 表名不写死：由 set_state_table() 在启动时设为 t_<服务标识>，
     # 因此无需 Meta 类；若绕过 set_state_table() 直接使用，Tortoise 会用默认表名 statemodel。
     value = fields.JSONField(null=True)                 # 状态值
+    tag = fields.CharField(max_length=255, null=True)
 
     @classmethod
-    async def getValues(cls) -> dict:
-        """返回本服务状态表里的全部键值（含子服务配置行）。"""
+    async def getValues(cls, tag=None) -> dict:
+        """返回状态表中的键值，指定非空标签时只返回匹配的行。"""
         _logger.info(f"getValues BEG table={cls._meta.db_table}")
         try:
-            models = await cls.all()
+            query = cls.all()
+            if tag:
+                query = query.filter(tag=tag)
+            models = await query
             rt = {m.id: m.value for m in models}
             _logger.info(f"getValues END {len(rt)}")
             return rt
@@ -754,7 +758,7 @@ class StateModel(models.Model, metaclass=IdentifiedModel):
             return None
 
     @classmethod
-    async def addValue(cls, id: str, value) -> bool:
+    async def addValue(cls, id: str, value, tag=None) -> bool:
         """新增一个键值；键已存在时不覆盖并返回 False。"""
         _logger.info(f"addValue BEG id={id} type={type(value).__name__}")
         if not id:
@@ -763,7 +767,8 @@ class StateModel(models.Model, metaclass=IdentifiedModel):
         try:
             await cls.create(
                 id=id,
-                value=value
+                value=value,
+                tag=tag,
             )
             _logger.info(f"addValue END {id} created")
             return True
