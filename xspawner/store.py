@@ -11,11 +11,9 @@ import re
 import os
 import datetime
 import subprocess
-import tempfile
 from typing import Optional
 from contextlib import asynccontextmanager
 
-import aiomysql
 import asyncpg
 from tornado.ioloop import IOLoop
 from tortoise.transactions import in_transaction
@@ -57,7 +55,7 @@ def make_connection_str(setting: dict) -> str:
             category,
             setting["file"]
             )
-    elif category in ("mysql", "postgres"):
+    elif category == "postgres":
         required = ["usr", "psw", "host", "port", "name"]
         missing = [k for k in required if k not in setting]
         if missing:
@@ -83,13 +81,12 @@ def parse_connection_str(conn_str: str) -> dict:
     输入示例:
       "sqlite://kv.db"
       "sqlite:///opt/data/kv.db"
-      "mysql://user:pass@127.0.0.1:3306/mydb"
       "postgres://user%40corp:p%2Fw@db.local:5432/prod"
 
     返回:
       {"category": "sqlite", "file": "kv.db"}
-      {"category": "mysql", "usr": "user", "psw": "pass",
-       "host": "127.0.0.1", "port": 3306, "name": "mydb"}
+      {"category": "postgres", "usr": "user@corp", "psw": "p/w",
+       "host": "db.local", "port": 5432, "name": "prod"}
     """
     if not isinstance(conn_str, str) or "://" not in conn_str:
         raise ValueError(f"Invalid conn_str: {conn_str!r}")
@@ -107,8 +104,8 @@ def parse_connection_str(conn_str: str) -> dict:
             rest = rest[1:]
         return {"category": "sqlite", "file": rest}
 
-    # ── mysql / postgres: usr:psw@host:port/name ─────────
-    if category in ("mysql", "postgres"):
+    # ── postgres: usr:psw@host:port/name ─────────
+    if category == "postgres":
         # usr/psw/name 已被 quote_plus 编码, 因此不含未编码的 : @ /
         m = re.fullmatch(
             r"(?P<usr>[^:@/]+):(?P<psw>[^@]*)@"
@@ -135,6 +132,10 @@ async def open_database(conn: str, mmod: Optional[str] = None):
     初始化连接并建表
     (去 store 模块中查找模型类)
     '''
+    scheme, separator, _ = conn.partition("://")
+    if not separator or scheme.lower() not in ("sqlite", "postgres", "postgresql", "asyncpg", "psycopg"):
+        raise ValueError(f"Unsupported database scheme: {scheme if separator else ''}")
+
     await Tortoise.init(
         db_url=conn,
         modules={
@@ -155,7 +156,7 @@ def get_database_connection():
 
 def get_database_category() -> str:
     conn_obj = get_database_connection()
-    return conn_obj.capabilities.dialect    # "sqlite" / "mysql" / "postgres"
+    return conn_obj.capabilities.dialect
 
 
 async def close_database():
@@ -163,11 +164,6 @@ async def close_database():
     关闭所有数据库连接
     '''
     await Tortoise.close_connections()
-
-
-def _quote_mysql_ident(name: str) -> str:
-    """MySQL 标识符转义：反引号包裹，内部反引号翻倍"""
-    return "`" + name.replace("`", "``") + "`"
 
 
 def _quote_pg_ident(name: str) -> str:
@@ -193,7 +189,6 @@ def _adapt_sql(sql: str, dialect: str) -> str:
     """
     把数据库无关的 '?' 占位符适配到目标方言：
       - sqlite:   原样使用 '?'
-      - mysql:    '?' -> '%s'
       - postgres: '?' -> '$1', '$2', ...
 
     注意：本函数只做简单替换，字符串字面量里的 '?' 会被误替换。
@@ -202,8 +197,6 @@ def _adapt_sql(sql: str, dialect: str) -> str:
     """
     if dialect == "sqlite":
         return sql
-    if dialect == "mysql":
-        return sql.replace("?", "%s")
     if dialect == "postgres":
         counter = [0]
 
@@ -347,11 +340,6 @@ async def list_tables() -> list:
             "SELECT name FROM sqlite_master "
             "WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
         )
-    elif dialect == "mysql":
-        rows = await select_sql(
-            "SELECT table_name FROM information_schema.tables "
-            "WHERE table_schema = DATABASE() ORDER BY table_name"
-        )
     elif dialect == "postgres":
         rows = await select_sql(
             "SELECT table_name FROM information_schema.tables "
@@ -375,8 +363,6 @@ async def describe_table(name: str) -> list:
     dialect = get_database_category()
     if dialect == "sqlite":
         return await select_sql(f"PRAGMA table_info('{name}')")
-    if dialect == "mysql":
-        return await select_sql(f"SHOW COLUMNS FROM `{name}`")
     if dialect == "postgres":
         return await select_sql(
             "SELECT column_name, data_type, is_nullable "
@@ -391,35 +377,6 @@ async def describe_table(name: str) -> list:
 # ============================================================================
 # 销毁数据库
 # ============================================================================
-
-async def _drop_mysql_database(host, port, usr, psw, name):
-    # 不指定 db，直接连服务器
-    conn = await aiomysql.connect(
-        host=host, port=port,
-        user=usr, password=psw,
-        autocommit=True,
-    )
-    try:
-        async with conn.cursor() as cur:
-            # 先杀掉目标库上的其他连接（需要 PROCESS 权限，权限不足就跳过）
-            try:
-                await cur.execute(
-                    "SELECT id FROM information_schema.processlist "
-                    "WHERE db = %s AND id <> CONNECTION_ID()",
-                    (name,),
-                )
-                rows = await cur.fetchall()
-                for (pid,) in rows:
-                    await cur.execute(f"KILL {int(pid)}")
-            except Exception:
-                pass
-
-            await cur.execute(
-                f"DROP DATABASE IF EXISTS {_quote_mysql_ident(name)}"
-            )
-    finally:
-        conn.close()
-
 
 async def _drop_postgres_database(host, port, usr, psw, name):
     # 连到默认的 postgres 管理库
@@ -471,7 +428,7 @@ async def drop_database(conn: str):
         _drop_sqlite_database(setting["file"])
         return
 
-    elif category in ("mysql", "postgres"):
+    elif category == "postgres":
 
         required = ["usr", "psw", "host", "port", "name"]
         missing = [k for k in required if k not in setting]
@@ -484,10 +441,7 @@ async def drop_database(conn: str):
         psw = setting["psw"]
         dbname = setting["name"]
 
-        if category == "mysql":
-            await _drop_mysql_database(host, port, usr, psw, dbname)
-        elif category == "postgres":
-            await _drop_postgres_database(host, port, usr, psw, dbname)
+        await _drop_postgres_database(host, port, usr, psw, dbname)
     else:
         raise ValueError(f"Invalid category: {category}")
 
@@ -540,61 +494,6 @@ def _backup_sqlite_database(file: str, outfile: str = None) -> bool:
     return True
 
 
-def _backup_mysql_database(host, port, usr, psw, name, outfile: str = None) -> bool:
-    """
-    用 mysqldump 备份 MySQL 数据库。
-    需要安装 > sudo apt install mysql-client
-    参数:
-      - host/port/usr/psw/name: 连接参数
-      - outfile: 输出文件，默认 f"{name}.sql.bak"
-
-    返回: True 成功 / 失败抛 RuntimeError
-    """
-    if outfile is None:
-        outfile = f"{name}.{_timestamp()}.sql"
-
-    # 密码写进临时选项文件，避免命令行泄露（ps 能看到命令行参数）
-    with tempfile.NamedTemporaryFile(
-        mode="w", suffix=".cnf", delete=False
-    ) as f:
-        f.write("[client]\n")
-        f.write(f"password={psw}\n")
-        cnf_path = f.name
-
-    try:
-        cmd = [
-            "mysqldump",
-            f"--defaults-extra-file={cnf_path}",
-            "-h", host,
-            "-P", str(port),
-            "-u", usr,
-            "--single-transaction",     # InnoDB 一致性快照，不锁表
-            "--routines",               # 存储过程/函数
-            "--triggers",               # 触发器
-            "--events",                 # 事件调度
-            "--set-gtid-purged=OFF",    # 避免 GTID 干扰恢复
-            name,
-        ]
-        result = subprocess.run(
-            cmd,
-            capture_output=True,
-            check=False,
-        )
-        if result.returncode != 0:
-            raise RuntimeError(
-                f"mysqldump failed: {result.stderr.decode(errors='replace')}"
-            )
-        with open(outfile, "wb") as f:
-            f.write(result.stdout)
-    finally:
-        try:
-            os.unlink(cnf_path)
-        except OSError:
-            pass
-
-    return True
-
-
 def _backup_postgres_database(host, port, usr, psw, name, outfile: str = None) -> bool:
     """
     用 pg_dump 备份 PostgreSQL 数据库。
@@ -643,7 +542,7 @@ def backup_database(conn: str, outfile: str = None) -> bool:
             raise ValueError("Miss file parameter in setting")
         return _backup_sqlite_database(setting["file"], outfile)
 
-    if category not in ("mysql", "postgres"):
+    if category != "postgres":
         raise ValueError(f"Invalid category: {category}")
 
     required = ["usr", "psw", "host", "port", "name"]
@@ -657,10 +556,7 @@ def backup_database(conn: str, outfile: str = None) -> bool:
     psw = setting["psw"]
     dbname = setting["name"]
 
-    if category == "mysql":
-        return _backup_mysql_database(host, port, usr, psw, dbname, outfile)
-    elif category == "postgres":
-        return _backup_postgres_database(host, port, usr, psw, dbname, outfile)
+    return _backup_postgres_database(host, port, usr, psw, dbname, outfile)
 
 
 # ============================================================================

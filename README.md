@@ -12,7 +12,7 @@ XSpawner provides the following key features:
 - **🌐 Simple Lifecycle Management**: Manage service creation, startup, and shutdown through dependency relationships.
 - **⚡ Asynchronous Programming**: Powered by Tornado's battle-tested coroutines for high-performance asynchronous processing.
 - **🔒 Security Enhancement**: Native support for SSL/TLS certificates to ensure secure communication.
-- **🗄️ Database Support**: Tortoise ORM supports SQLite, MySQL, and PostgreSQL. The deployment backup script copies the SQLite cluster database and plugin files to the host.
+- **🗄️ Database Support**: The storage module supports SQLite and PostgreSQL through Tortoise ORM. The deployment backup script copies the SQLite cluster database and plugin files to the host.
 
 ## Use Cases
 

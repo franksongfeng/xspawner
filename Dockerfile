@@ -39,7 +39,7 @@ COPY pyproject.toml /tmp/pyproject.toml
 COPY docker/install-deps.py /tmp/install-deps.py
 
 RUN /opt/venv/bin/python /tmp/install-deps.py /tmp/pyproject.toml \
-    && /opt/venv/bin/python -c "import tornado, pywebio, pycurl, requests, psutil, tortoise, asyncpg, aiomysql; print('xspawner dependencies ok')"
+    && /opt/venv/bin/python -c "import tornado, pywebio, pycurl, requests, psutil, tortoise, asyncpg; print('xspawner dependencies ok')"
 
 # 运行阶段：Ubuntu 20.04、systemd 和 Python 3.8
 FROM ubuntu:20.04
