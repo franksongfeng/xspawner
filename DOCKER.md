@@ -13,13 +13,13 @@
 ```
 
 - **一个集群 = 一个容器**。根 administrator 和它管理的所有服务都在同一个容器内，由容器里的 systemd 管理。根 administrator 对子服务采取“静态停止绑定 + 运行时启动编排”的管理方式。
-- **所有集群共用同一个镜像**。镜像里不写入域名、集群名、根服务名、端口等集群参数；这些参数在 `docker run` 时通过环境变量传入。
+- **同一镜像可供多个集群使用**。域名、集群名、根服务名和端口在 `docker run` 时通过环境变量传入。
 - 全部用 `docker build` / `docker run` 完成，不使用 Docker Compose。
-- 基础系统固定为 **Ubuntu 20.04**，Python 使用 Ubuntu 默认的 **Python 3.8**。
+- 基础系统默认是 **Ubuntu 20.04 / Python 3.8**，也可构建 **Ubuntu 24.04 / Python 3.12** 镜像。
 - 集群之间通过独立的容器名、数据卷和插件卷隔离。
 - Caddy 可由仓库脚本启动为独立容器，也可使用宿主机已有的 Caddy。启用代理时，服务通过 Admin API 注册 `/<cluster>/<id>/` 及其子路径。
 
-镜像内包含：Ubuntu 20.04、Python 3.8、systemd、sqlite3、curl。不包含 Docker CLI，也不需要挂载 `/var/run/docker.sock`。
+镜像包含所选的 Ubuntu、对应的系统 Python、systemd、sqlite3 和 curl。
 
 ## 2. 部署文件
 
@@ -95,6 +95,22 @@ docker run -d --name xspawner-default-admin \
 
 上面只列出 xspawner 容器本身；Caddy 的启动、站点写入和动态路由恢复由 `deploy/cluster.sh` 完成。
 
+### 选择 Ubuntu 版本
+
+`UBUNTU_VERSION` 选择容器的基础系统，支持 `20.04` 和 `24.04`。两个版本都使用 `xspawner:latest` 作为默认标签。要构建并启动 Ubuntu 24.04 镜像，先运行构建脚本，再部署：
+
+```bash
+UBUNTU_VERSION=24.04 ./deploy/build.sh
+./deploy/cluster.sh default example.com 8000
+```
+
+需要在本机同时保留两个版本时，构建和部署同一版本时使用相同的自定义标签：
+
+```bash
+UBUNTU_VERSION=20.04 XSPAWNER_IMAGE=xspawner:ubuntu20.04 ./deploy/build.sh
+UBUNTU_VERSION=24.04 XSPAWNER_IMAGE=xspawner:ubuntu24.04 ./deploy/build.sh
+```
+
 ### 使用宿主机已有 Caddy
 
 如果宿主机已经用 systemd 运行 Caddy，并且已经配置好 `https://example.com` 和真实证书，就不要启动 `xspawner-caddy` 容器，否则会抢占 80/443/2019：
@@ -119,7 +135,7 @@ docker restart xspawner-default-admin
 
 ### 国内网络 / Docker Hub 不可达
 
-如果 `docker build` 在 `FROM ubuntu:20.04` 处报 `request canceled while waiting for connection`，这是宿主机 Docker daemon 无法访问 Docker Hub，不是 Dockerfile 的问题。先配置镜像加速器（阿里云控制台：容器镜像服务 → 镜像工具 → 镜像加速器），然后重启 Docker：
+如果 Docker 在拉取 `ubuntu:20.04` 或 `ubuntu:24.04` 时报告连接超时，可为宿主机 Docker daemon 配置镜像加速器，然后重启 Docker：
 
 ```
 sudo mkdir -p /etc/docker
@@ -138,6 +154,8 @@ sudo systemctl restart docker
 
 ```bash
 docker pull ubuntu:20.04
+# 构建 24.04 镜像时使用
+# docker pull ubuntu:24.04
 ```
 
 > 如果 `/etc/docker/daemon.json` 已存在，请只把 `registry-mirrors` 合并进去，不要覆盖其他配置。
@@ -152,7 +170,7 @@ PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/ \
 ./deploy/build.sh
 ```
 
-> `build.sh` 会先检查本地已有 `ubuntu:20.04`，不会再次访问 Docker Hub。
+> `build.sh` 会先检查所选 Ubuntu 基础镜像是否已在本地。`APT_MIRROR` 同时适用于 20.04 的 `sources.list` 和 24.04 的 `ubuntu.sources`。
 >
 > 构建过程中如果出现 `legacy builder is deprecated`，可以忽略。
 
@@ -394,6 +412,7 @@ http://example.com:8000/
 | 变量 | 默认值 | 说明 |
 |---|---|---|
 | `XSPAWNER_IMAGE` | `xspawner:latest` | 本地镜像名；`XSPAWNER_PULL` 打开时需为仓库引用 |
+| `UBUNTU_VERSION` | `20.04` | 源码构建选用的 Ubuntu 基础镜像版本，可设为 `24.04` |
 | `XSPAWNER_PULL` | `false` | `true`：本地无镜像时从仓库拉取；`always`：每次部署都拉取 |
 | `XSPAWNER_REPO` | 空 | 镜像仓库地址，供 `push.sh` / `pull.sh` 默认使用 |
 | `XSPAWNER_TAG` | 空 | 推送时回退到本地镜像标签；拉取时回退到 `latest` |
@@ -496,5 +515,5 @@ curl -sS -X POST -H 'Content-Type: application/json' \
 - **host 网络**：所有集群共享宿主机网络，root 端口和普通服务端口都必须人工规划，不能冲突。
 - **监听地址**：启用 Caddy 时，`cluster.sh` 默认监听 `127.0.0.1`。直接提供 HTTP 时默认监听 `0.0.0.0`。可用 `XSPAWNER_ACCESS` 覆盖。
 - **共享 Caddy**：启用 Caddy 代理的集群可共享仓库托管的 `xspawner-caddy` 或宿主机已有 Caddy。Caddy 重启或 reload 后，相关集群需要重新注册动态路由。
-- **Python 3.8 已 EOL**：Ubuntu 20.04 默认 Python 3.8 已停止安全更新，镜像固定了 3.8 上可用的依赖版本。本方案遵循 Ubuntu 20.04 + 默认 Python 的约束；新部署建议改用更新基础镜像。
+- **Python 3.8 已 EOL**：Ubuntu 20.04 镜像固定了 Python 3.8 可用的依赖版本。新部署可选 Ubuntu 24.04 / Python 3.12。
 - **SQLite 单文件**：同一集群共享 `/data/<cluster>.db`；不同集群的数据卷相互隔离。

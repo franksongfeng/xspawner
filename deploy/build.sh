@@ -3,6 +3,7 @@
 #
 # 用法:
 #   XSPAWNER_IMAGE=xspawner:latest ./deploy/build.sh
+#   UBUNTU_VERSION=24.04 ./deploy/build.sh
 #
 # 国内网络可选用：
 #   APT_MIRROR=http://mirrors.aliyun.com/ubuntu \
@@ -17,9 +18,15 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
+UBUNTU_VERSION="${UBUNTU_VERSION:-20.04}"
+case "${UBUNTU_VERSION}" in
+    20.04|24.04) ;;
+    *) echo "Unsupported Ubuntu version: ${UBUNTU_VERSION} (expected 20.04 or 24.04)" >&2; exit 1 ;;
+esac
 IMAGE="${XSPAWNER_IMAGE:-xspawner:latest}"
+BASE_IMAGE="ubuntu:${UBUNTU_VERSION}"
 
-args=()
+args=(--build-arg "UBUNTU_VERSION=${UBUNTU_VERSION}")
 if [ -n "${APT_MIRROR:-}" ]; then
     args+=(--build-arg "APT_MIRROR=${APT_MIRROR}")
 fi
@@ -27,18 +34,17 @@ if [ -n "${PIP_INDEX_URL:-}" ]; then
     args+=(--build-arg "PIP_INDEX_URL=${PIP_INDEX_URL}")
 fi
 
-if ! docker image inspect ubuntu:20.04 >/dev/null 2>&1; then
-    echo "base image ubuntu:20.04 not found, pulling..."
-    if ! docker pull ubuntu:20.04; then
-        echo "failed to pull ubuntu:20.04." >&2
-        echo "Configure a Docker registry mirror, or pull a mirror image and tag it as ubuntu:20.04." >&2
+if ! docker image inspect "${BASE_IMAGE}" >/dev/null 2>&1; then
+    echo "base image ${BASE_IMAGE} not found, pulling..."
+    if ! docker pull "${BASE_IMAGE}"; then
+        echo "failed to pull ${BASE_IMAGE}." >&2
+        echo "Configure a Docker registry mirror, or pull a mirror image and tag it as ${BASE_IMAGE}." >&2
         echo "See the '国内网络 / Docker Hub 不可达' section in DOCKER.md." >&2
         exit 1
     fi
 fi
 
-# 不强制 --pull：Docker Hub 不可达时，可先把镜像源里的 ubuntu:20.04
-# 拉下来并 tag 成 ubuntu:20.04，再直接使用本地基础镜像构建。
+# 不强制 --pull，允许使用预先下载并标记的本地基础镜像。
 docker build "${args[@]}" -t "${IMAGE}" -f Dockerfile .
 echo "built ${IMAGE}"
 

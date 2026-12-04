@@ -136,11 +136,16 @@ async def open_database(conn: str, mmod: Optional[str] = None):
     if not separator or scheme.lower() not in ("sqlite", "postgres", "postgresql", "asyncpg", "psycopg"):
         raise ValueError(f"Unsupported database scheme: {scheme if separator else ''}")
 
+    options = {}
+    if "_enable_global_fallback" in inspect.signature(Tortoise.init).parameters:
+        # 每个服务进程有一个数据库，初始化和后续查询分别在不同任务中运行。
+        options["_enable_global_fallback"] = True
     await Tortoise.init(
         db_url=conn,
         modules={
             'models': [__name__, mmod] if mmod else [__name__]
-        }
+        },
+        **options,
     )
 
     await Tortoise.generate_schemas(safe=True)

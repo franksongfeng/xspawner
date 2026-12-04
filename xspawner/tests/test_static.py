@@ -17,8 +17,8 @@ import shutil
 import tempfile
 import unittest
 
+from tornado.simple_httpclient import SimpleAsyncHTTPClient
 from tornado.testing import AsyncTestCase, gen_test
-from tornado.httpclient import AsyncHTTPClient
 from tornado.web import Application
 
 from xspawner.constants import RES_DIR_TEMP
@@ -67,15 +67,17 @@ class StaticRouteTests(AsyncTestCase):
         self.app = Application([(r"/static/(.*)", xs.ResourceHandler, {"path": root})])
         self.server = self.app.listen(0, address="127.0.0.1")
         self.port = list(self.server._sockets.values())[0].getsockname()[1]
+        # 保留原始请求路径，让静态文件处理器实际收到编码后的上级目录。
+        self.client = SimpleAsyncHTTPClient(force_instance=True)
 
     def tearDown(self):
+        self.client.close()
         self.server.stop()
         shutil.rmtree(self.tmp, ignore_errors=True)
         super().tearDown()
 
     async def fetch(self, path):
-        client = AsyncHTTPClient()
-        return await client.fetch(
+        return await self.client.fetch(
             "http://127.0.0.1:{}{}".format(self.port, path), raise_error=False)
 
     @gen_test

@@ -1,25 +1,31 @@
 # XSpawner administrator 集群镜像
 # 各集群复用同一镜像。容器内由 systemd 管理根 administrator 和子服务。
 
-# 可选的 Ubuntu 软件源，例如 http://mirrors.aliyun.com/ubuntu
+# 构建阶段和运行阶段共用基础系统与软件源配置。
+ARG UBUNTU_VERSION=20.04
+FROM ubuntu:${UBUNTU_VERSION} AS ubuntu-base
 ARG APT_MIRROR=
 
-# 构建阶段：安装 Python 依赖
-FROM ubuntu:20.04 AS builder
-
-ARG APT_MIRROR
-ARG PIP_INDEX_URL=https://pypi.org/simple
-
-ENV DEBIAN_FRONTEND=noninteractive \
-    PIP_NO_CACHE_DIR=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1 \
-    PIP_INDEX_URL=${PIP_INDEX_URL} \
-    PYTHONUNBUFFERED=1
-
 RUN if [ -n "${APT_MIRROR}" ]; then \
-        sed -i "s|http://archive.ubuntu.com/ubuntu|${APT_MIRROR}|g; s|http://security.ubuntu.com/ubuntu|${APT_MIRROR}|g" /etc/apt/sources.list; \
-    fi \
-    && apt-get update && apt-get install -y --no-install-recommends \
+        for source in /etc/apt/sources.list /etc/apt/sources.list.d/ubuntu.sources; do \
+            if [ -f "$source" ]; then \
+                sed -i \
+                    -e "s|https\?://archive\.ubuntu\.com/ubuntu|${APT_MIRROR%/}|g" \
+                    -e "s|https\?://security\.ubuntu\.com/ubuntu|${APT_MIRROR%/}|g" \
+                    -e "s|https\?://ports\.ubuntu\.com/ubuntu-ports|${APT_MIRROR%/}|g" \
+                    "$source"; \
+            fi; \
+        done; \
+    fi
+
+# 构建阶段：安装 Python 依赖
+FROM ubuntu-base AS builder
+
+ARG UBUNTU_VERSION
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential \
         ca-certificates \
         libcurl4-openssl-dev \
@@ -29,22 +35,29 @@ RUN if [ -n "${APT_MIRROR}" ]; then \
         python3-venv \
     && rm -rf /var/lib/apt/lists/*
 
+ARG PIP_INDEX_URL=https://pypi.org/simple
+ENV PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PIP_INDEX_URL=${PIP_INDEX_URL} \
+    PYTHONUNBUFFERED=1
+
 # pip 24.3.1 是最后支持 Python 3.8 的版本。
 RUN python3 -m venv /opt/venv \
-    && /opt/venv/bin/pip install --no-cache-dir --upgrade \
-        "pip==24.3.1" "setuptools<76" wheel \
-    && /opt/venv/bin/pip install --no-cache-dir tomli
+    && if [ "${UBUNTU_VERSION}" = "20.04" ]; then \
+        /opt/venv/bin/pip install --no-cache-dir --upgrade "pip==24.3.1" "setuptools<76" wheel tomli; \
+    else \
+        /opt/venv/bin/pip install --no-cache-dir --upgrade pip setuptools wheel; \
+    fi
 
 COPY pyproject.toml /tmp/pyproject.toml
 COPY docker/install-deps.py /tmp/install-deps.py
 
-RUN /opt/venv/bin/python /tmp/install-deps.py /tmp/pyproject.toml \
-    && /opt/venv/bin/python -c "import tornado, pywebio, pycurl, requests, psutil, tortoise, asyncpg; print('xspawner dependencies ok')"
+RUN /opt/venv/bin/python /tmp/install-deps.py /tmp/pyproject.toml
 
-# 运行阶段：Ubuntu 20.04、systemd 和 Python 3.8
-FROM ubuntu:20.04
+# 运行阶段：systemd 与所选 Ubuntu 版本的系统 Python
+FROM ubuntu-base
 
-ARG APT_MIRROR
+ARG UBUNTU_VERSION
 
 ENV DEBIAN_FRONTEND=noninteractive \
     LANG=C.UTF-8 \
@@ -59,17 +72,18 @@ ENV DEBIAN_FRONTEND=noninteractive \
     PATH="/opt/venv/bin:${PATH}"
 
 # 安装运行时依赖，并清除安装过程中生成的 machine ID。
-RUN if [ -n "${APT_MIRROR}" ]; then \
-        sed -i "s|http://archive.ubuntu.com/ubuntu|${APT_MIRROR}|g; s|http://security.ubuntu.com/ubuntu|${APT_MIRROR}|g" /etc/apt/sources.list; \
-    fi \
+RUN case "${UBUNTU_VERSION}" in \
+        20.04) set -- libcurl4 python3-distutils ;; \
+        24.04) set -- libcurl4t64 ;; \
+        *) echo "Unsupported Ubuntu version: ${UBUNTU_VERSION}" >&2; exit 1 ;; \
+    esac \
     && apt-get update && apt-get install -y --no-install-recommends \
+        "$@" \
         ca-certificates \
         curl \
         dbus \
-        libcurl4 \
         procps \
         python3 \
-        python3-distutils \
         sqlite3 \
         systemd \
         systemd-sysv \
@@ -80,6 +94,8 @@ RUN if [ -n "${APT_MIRROR}" ]; then \
     && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
 
 COPY --from=builder /opt/venv /opt/venv
+RUN /opt/venv/bin/python -m pip check \
+    && /opt/venv/bin/python -c "import tornado, pywebio, pycurl, requests, psutil, tortoise, asyncpg; print('xspawner dependencies ok')"
 
 WORKDIR /opt/xspawner
 
