@@ -14,7 +14,7 @@ from pywebio.input import *
 from pywebio.output import *
 from pywebio.session import *
 
-from xspawner.xspawner import Spawner, UiHandler
+from xspawner.xspawner import Manager, UiHandler
 
 
 ##############################################################################
@@ -50,7 +50,7 @@ body { display: flex; flex-direction: column; }
 # Classes
 ##############################################################################
 
-class CMMS(Spawner):  # NOQA
+class CMMS(Manager):  # NOQA
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)

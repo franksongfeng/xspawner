@@ -19,7 +19,7 @@ classDiagram
         getLocalAddr
     }
 
-    class Spawner {
+    class Manager {
         _start_child
         _upgrade_child
         _stop_child
@@ -41,15 +41,15 @@ classDiagram
 
     Workerable <|-- Worker
     
-    Worker <|-- Spawner
+    Worker <|-- Manager
 
-    Spawner <|-- Administrator
+    Manager <|-- Administrator
 
 ```
 
 - **Workerable** 定义应用或服务的基础接口。
 - **Worker** 实现 Web 请求调度。
-- **Spawner** 提供子服务和插件管理 API。
+- **Manager** 提供子服务和插件管理 API。
 - **Administrator** 提供子服务管理界面，页面路由包括 `/`、`/start_service`、`/upgrade_service`、`/stop_service`、`/view_log` 和 `/debug`。
 
 ## 系统架构

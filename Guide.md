@@ -33,7 +33,7 @@ XSpawner 适合以下场景：
 XSpawner 的项目结构清晰，采用模块化设计：
 
 - **核心模块**（`xspawner.py`、`service.py`、`store.py`、`constants.py`）位于主包根目录。
-- **插件系统**（`plugins/`）支持 从`Spawner`自定义派生插件类。`administrator`等插件可独立包含测试和静态资源。
+- **插件系统**（`plugins/`）支持 从`Manager`自定义派生插件类。`administrator`等插件可独立包含测试和静态资源。
 - **示例代码**（`demo/`）覆盖多种使用场景，便于快速上手。
 - **部署脚本**（`deploy/*.sh`）负责容器集群的构建、镜像推送与拉取、部署、备份和删除。操作方式见 [容器部署指南](DOCKER.md)。
 

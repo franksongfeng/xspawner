@@ -5,7 +5,7 @@ from pywebio import config
 from pywebio.output import put_table, put_text, put_markdown
 from pywebio.session import set_env
 
-from xspawner.xspawner import Spawner, UiHandler      # NOQA
+from xspawner.xspawner import Manager, UiHandler      # NOQA
 from xspawner.store import *                   # NOQA
 
 # 一个ORM操作和数据渲染的演示例子，具体ORM用法详见tortoise-orm
@@ -20,7 +20,7 @@ class Tab123(models.Model):
     w  = fields.BooleanField(null=True)
 
 
-class TestORM(Spawner):
+class TestORM(Manager):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
 
