@@ -81,6 +81,11 @@ HTTP_REQUEST_TIMEOUT = 300
 # 外部请求等待后台任务完成的上限（秒）：必须 >= HTTP_REQUEST_TIMEOUT。
 API_WAIT_TIMEOUT = 360
 
+# 子服务巡检间隔、清理阈值与单次探测超时。间隔小于等于 0 时禁用巡检。
+CHILD_REAP_INTERVAL = int(os.environ.get("XSPAWNER_CHILD_REAP_INTERVAL", "60"))
+CHILD_DEAD_THRESHOLD = int(os.environ.get("XSPAWNER_CHILD_DEAD_THRESHOLD", "3"))
+CHILD_PROBE_TIMEOUT = int(os.environ.get("XSPAWNER_CHILD_PROBE_TIMEOUT", "5"))
+
 
 def _service_pid(status: dict):
     """从 ``systemctl show`` 结果中取 MainPID。
@@ -530,8 +535,8 @@ class ProxyHandler(tornado.web.RequestHandler):
         await self._proxy("OPTIONS")
 
 
-class Controller:
-    """调度服务实例上用 call() 标记的协程方法，时间单位为秒。"""
+class DrvHandler:
+    """调度服务实例上的延时或周期协程方法，时间单位为秒。"""
 
     def __init__(self, service):
         self._service = service
@@ -539,18 +544,21 @@ class Controller:
         self._stopped = False
 
     @staticmethod
-    def call(period, offset=0):
-        """标记可仅传入 self 调用的协程方法，并返回原方法。"""
-        if not math.isfinite(period) or period <= 0:
-            raise ValueError("period must be finite and greater than zero")
-        if not math.isfinite(offset) or offset < 0:
+    def call(offset, period=None, *, finished=False):
+        """offset 秒后首次执行，period 为 None 或 0 时仅执行一次。"""
+        condition = finished if callable(finished) else None
+        scheduled = condition is not None or not finished
+        if scheduled and period is not None and (not math.isfinite(period) or period < 0):
+            raise ValueError("period must be finite and non-negative, or None")
+        if scheduled and (not math.isfinite(offset) or offset < 0):
             raise ValueError("offset must be finite and non-negative")
 
         def decorate(method):
             if not inspect.iscoroutinefunction(method):
-                raise TypeError("Controller.call requires an async instance method")
+                raise TypeError("DrvHandler.call requires an async instance method")
             inspect.signature(method).bind(object())
-            method._controller_schedule = period, offset
+            if scheduled:
+                method._controller_schedule = offset, period, condition
             return method
 
         return decorate
@@ -570,21 +578,30 @@ class Controller:
             schedule = getattr(method, "_controller_schedule", None)
             if schedule is None:
                 continue
-            period, offset = schedule
+            offset, period, condition = schedule
             bound_method = method.__get__(self._service)
             self._tasks.append(asyncio.create_task(
-                self._run(bound_method, period, started_at + offset),
-                name=f"Controller.{name}",
+                self._run(bound_method, period, started_at + offset, condition),
+                name=f"DrvHandler.{name}",
             ))
 
-    async def _run(self, method, period, deadline):
+    async def _run(self, method, period, deadline, condition):
         loop = asyncio.get_running_loop()
         while not self._stopped:
             await asyncio.sleep(max(0, deadline - loop.time()))
             try:
+                if condition is not None:
+                    finished = condition(self._service)
+                    if inspect.isawaitable(finished):
+                        finished = await finished
+                    if finished:
+                        return
                 await method()
             except Exception:
-                self._service.eLog(f"Controller {method.__name__} failed", traceback.format_exc())
+                self._service.eLog(f"DrvHandler {method.__name__} failed", traceback.format_exc())
+
+            if not period:
+                return
 
             # 沿用启动时的时间表，跳过执行期间错过的周期。
             elapsed_periods = math.floor((loop.time() - deadline) / period)
@@ -654,7 +671,7 @@ class Worker(Workerable):
     def __init__(self, config, **kwargs):
         print("__init__ BEG {} {}".format(config, kwargs))
         self._config = config
-        self._controller = Controller(self)
+        self._controller = DrvHandler(self)
 
         self._fatal = False
         self._stopping = False
@@ -1170,6 +1187,80 @@ class Worker(Workerable):
 
 class Spawner(Worker): # NOQA
 
+    async def _probe_child(self, child_id, value):
+        """探测子服务是否可用：/get_info 短超时成功即视为存活。"""
+        port = value.get("port")
+        if not port:
+            return False
+        child_addr = self.getLocalAddr(port)
+        try:
+            info = await self.postJson(
+                f"{child_addr}/get_info", {}, timeout=CHILD_PROBE_TIMEOUT)
+        except Exception as e:
+            self.dLog("child {} probe {} failed: {}: {}".format(
+                child_id, child_addr, type(e).__name__, e))
+            return False
+        return isinstance(info, dict)
+
+    @DrvHandler.call(
+        offset=CHILD_REAP_INTERVAL,
+        period=CHILD_REAP_INTERVAL,
+        finished=CHILD_REAP_INTERVAL <= 0,
+    )
+    async def _reap_dead_children(self):
+        """一次巡检：连续 CHILD_DEAD_THRESHOLD 次不可达的子服务会被清理。"""
+        if self._reaping:
+            return
+        self._reaping = True
+        try:
+            values = await self.getValues()
+            seen = set()
+            for child_id, value in values.items():
+                if not is_config_data(value):
+                    continue
+                if value.get("parent") != self._config.id:
+                    continue
+                if child_id == self._config.id:
+                    continue
+                seen.add(child_id)
+
+                if await self._probe_child(child_id, value):
+                    self._child_failures.pop(child_id, None)
+                    continue
+
+                failures = self._child_failures.get(child_id, 0) + 1
+                self._child_failures[child_id] = failures
+                self.wLog("child {} is unreachable ({}/{})".format(
+                    child_id, failures, CHILD_DEAD_THRESHOLD))
+                if failures >= CHILD_DEAD_THRESHOLD:
+                    await self._remove_dead_child(child_id)
+
+            # 已经从状态表中消失的子服务，清理其失败计数
+            for child_id in list(self._child_failures):
+                if child_id not in seen:
+                    self._child_failures.pop(child_id, None)
+        except Exception as e:
+            self.eLog("child reaper failed: {}: {}".format(
+                type(e).__name__, e))
+        finally:
+            self._reaping = False
+
+    async def _remove_dead_child(self, child_id):
+        """清理失效子服务：删除残留 unit 和状态表记录（保留插件文件）。"""
+        self.wLog("removing dead child {}".format(child_id))
+        try:
+            if not close_service(child_id):
+                self.eLog("failed to close dead child {}".format(child_id))
+                return
+        except Exception as e:
+            self.eLog("close_service({}) failed: {}: {}".format(
+                child_id, type(e).__name__, e))
+            return
+        if await self.delValue(child_id):
+            self._child_failures.pop(child_id, None)
+            self.wLog("dead child {} removed from state".format(child_id))
+        else:
+            self.eLog("failed to remove state of dead child {}".format(child_id))
 
     @ApiHandler.route("/get_children")
     async def _get_children(self, headers: dict, data: dict):
@@ -1788,6 +1879,8 @@ class Spawner(Worker): # NOQA
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
+        self._child_failures = {}
+        self._reaping = False
 
 
 ##############################################################################

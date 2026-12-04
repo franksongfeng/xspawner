@@ -380,7 +380,7 @@ http://example.com:8000/
 
 | 变量 | 默认值 | 说明 |
 |---|---|---|
-| `XSPAWNER_CHILD_REAP_INTERVAL` | `60` | administrator 子服务巡检间隔（秒）；`0` 关闭巡检 |
+| `XSPAWNER_CHILD_REAP_INTERVAL` | `60` | Spawner 子服务巡检间隔（秒）；`0` 关闭巡检 |
 | `XSPAWNER_CHILD_DEAD_THRESHOLD` | `3` | 连续探测失败多少次后自动清理该子服务 |
 | `XSPAWNER_CHILD_PROBE_TIMEOUT` | `5` | 单次探测 `/get_info` 的超时（秒） |
 | `XSPAWNER_SHUTDOWN_GRACE` | `2` | 收到 SIGTERM 后等待在途请求完成的秒数 |

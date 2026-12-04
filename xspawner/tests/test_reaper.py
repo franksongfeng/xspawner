@@ -2,8 +2,9 @@
 # -*- coding: utf-8 -*-
 # Copyright © 2025 Song Feng.
 
-"""administrator 子服务巡检（PeriodicCallback + 连续失败清理）的测试。"""
+"""Spawner 子服务巡检（DrvHandler 调度与连续失败清理）的测试。"""
 
+import asyncio
 import unittest
 from unittest import mock
 
@@ -40,12 +41,11 @@ def _config(**overrides):
 
 
 def _bare_server():
-    srv = object.__new__(admin.Administrator)
+    srv = object.__new__(xs.Spawner)
     srv._config = _config()
     srv._logger = _NullLogger()
     srv._child_failures = {}
     srv._reaping = False
-    srv._reaper = None
     return srv
 
 
@@ -63,26 +63,30 @@ class ChildReaperTests(unittest.IsolatedAsyncioTestCase):
         fields.update(overrides)
         return _config(**fields)._asdict()
 
-    async def test_periodic_callback_started(self):
-        self.srv._start_child_reaper()
-        try:
-            self.assertIsNotNone(self.srv._reaper)
-            self.assertTrue(self.srv._reaper.is_running())
-        finally:
-            self.srv._reaper.stop()
+    async def test_controller_schedules_inherited_reaper(self):
+        self.assertIs(admin.Administrator._reap_dead_children, xs.Spawner._reap_dead_children)
+        if xs.CHILD_REAP_INTERVAL <= 0:
+            self.skipTest("子服务巡检已通过环境变量禁用")
 
-    async def test_schedule_uses_add_callback(self):
-        self.srv._ioloop = mock.Mock()
-        self.srv._schedule_child_reap()
-        self.srv._ioloop.add_callback.assert_called_once()
-        called = self.srv._ioloop.add_callback.call_args[0][0]
-        self.assertEqual(called.__func__, self.srv._reap_dead_children.__func__)
+        polled = asyncio.Event()
+
+        async def get_values():
+            polled.set()
+            return {}
+
+        self.srv.getValues.side_effect = get_values
+        controller = xs.DrvHandler(self.srv)
+        self.addAsyncCleanup(controller.stop)
+        now = asyncio.get_running_loop().time()
+        controller.start(now - xs.CHILD_REAP_INTERVAL)
+        await asyncio.wait_for(polled.wait(), timeout=1)
+        self.srv.getValues.assert_awaited_once()
 
     async def test_dead_child_removed_after_threshold(self):
         self.srv.getValues.return_value = {"child1": self._child()}
         self.srv.postJson.side_effect = Exception("down")
-        with mock.patch.object(admin, "close_service", return_value=True) as close:
-            for _ in range(admin.CHILD_DEAD_THRESHOLD - 1):
+        with mock.patch.object(xs, "close_service", return_value=True) as close:
+            for _ in range(xs.CHILD_DEAD_THRESHOLD - 1):
                 await self.srv._reap_dead_children()
             self.srv.delValue.assert_not_awaited()
 
@@ -93,9 +97,9 @@ class ChildReaperTests(unittest.IsolatedAsyncioTestCase):
     async def test_failed_cleanup_preserves_registration_for_next_poll(self):
         self.srv.getValues.return_value = {"child1": self._child()}
         self.srv.postJson.side_effect = OSError("unreachable")
-        with mock.patch.object(admin, "close_service",
+        with mock.patch.object(xs, "close_service",
                                side_effect=[False, OSError("systemd unavailable"), True]) as close:
-            for _ in range(admin.CHILD_DEAD_THRESHOLD + 1):
+            for _ in range(xs.CHILD_DEAD_THRESHOLD + 1):
                 await self.srv._reap_dead_children()
             self.srv.delValue.assert_not_awaited()
 
@@ -106,7 +110,7 @@ class ChildReaperTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_alive_child_kept(self):
         self.srv.getValues.return_value = {"child1": self._child()}
-        for _ in range(admin.CHILD_DEAD_THRESHOLD + 2):
+        for _ in range(xs.CHILD_DEAD_THRESHOLD + 2):
             await self.srv._reap_dead_children()
         self.srv.delValue.assert_not_awaited()
         self.assertNotIn("child1", self.srv._child_failures)
@@ -134,8 +138,8 @@ class ChildReaperTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_child_without_port_is_removed(self):
         self.srv.getValues.return_value = {"noport": self._child("noport", port=0)}
-        with mock.patch.object(admin, "close_service", return_value=True):
-            for _ in range(admin.CHILD_DEAD_THRESHOLD):
+        with mock.patch.object(xs, "close_service", return_value=True):
+            for _ in range(xs.CHILD_DEAD_THRESHOLD):
                 await self.srv._reap_dead_children()
         self.srv.postJson.assert_not_awaited()
         self.srv.delValue.assert_awaited_once_with("noport")

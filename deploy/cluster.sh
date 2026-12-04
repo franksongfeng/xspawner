@@ -160,7 +160,7 @@ fi
 if [ -n "${XSPAWNER_ADDITIONAL:-}" ]; then
     env_args+=(--env "XSPAWNER_ADDITIONAL=${XSPAWNER_ADDITIONAL}")
 fi
-# administrator 子服务巡检参数（见 xspawner/plugins/administrator/administrator.py）
+# Spawner 子服务巡检参数（见 xspawner/xspawner.py）
 if [ -n "${XSPAWNER_CHILD_REAP_INTERVAL:-}" ]; then
     env_args+=(--env "XSPAWNER_CHILD_REAP_INTERVAL=${XSPAWNER_CHILD_REAP_INTERVAL}")
 fi
