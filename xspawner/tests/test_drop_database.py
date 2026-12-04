@@ -1,13 +1,14 @@
 import threading
-import unittest
 from unittest import mock
 
+from tornado.testing import AsyncTestCase, gen_test
 from tornado.ioloop import IOLoop
 
 from xspawner import store
 
 
-class DropDatabaseTests(unittest.IsolatedAsyncioTestCase):
+class DropDatabaseTests(AsyncTestCase):
+    @gen_test
     async def test_loop_runs_during_backup_before_drop(self):
         loop = IOLoop.current()
         loop_responded = threading.Event()
@@ -29,6 +30,7 @@ class DropDatabaseTests(unittest.IsolatedAsyncioTestCase):
             await store.drop_database("sqlite://test.db")
         self.assertEqual(steps, ["backed up", "closed", "deleted"])
 
+    @gen_test
     async def test_backup_error_aborts_drop(self):
         with mock.patch.object(store, "backup_database", side_effect=RuntimeError("backup failed")), \
                 mock.patch.object(store, "close_database") as close, \

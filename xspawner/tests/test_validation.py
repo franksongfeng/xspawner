@@ -22,6 +22,8 @@ import unittest
 import zipfile
 from unittest import mock
 
+from tornado.testing import AsyncTestCase, gen_test
+
 from xspawner.constants import PLUGIN_DIR, Config
 from xspawner.validation import (
     is_valid_plugin_name,
@@ -172,10 +174,11 @@ def _bare_server(config=None):
 
 
 @unittest.skipIf(xs is None, SKIP_REASON)
-class StartChildTests(unittest.IsolatedAsyncioTestCase):
-    async def asyncSetUp(self):
+class StartChildTests(AsyncTestCase):
+    def setUp(self):
+        super().setUp()
         self.srv = _bare_server()
-        self.srv._ioloop = xs.tornado.ioloop.IOLoop.current()
+        self.srv._ioloop = self.io_loop
 
     def _patch_runtime(self, open_ok=True):
         return (
@@ -200,11 +203,13 @@ class StartChildTests(unittest.IsolatedAsyncioTestCase):
             rt = await self.srv._start_child(None, data)
         return rt, open_mock
 
+    @gen_test
     async def test_partial_unknown_id_is_rejected(self):
         rt, open_mock = await self._start({"id": "ghost"})
         self.assertFalse(rt)
         open_mock.assert_not_called()
 
+    @gen_test
     async def test_invalid_id_is_rejected_before_lookup(self):
         for bad in ("../evil", "a/b", "", "管理员", "a" * 65):
             self.srv.getValue = mock.AsyncMock()
@@ -213,6 +218,7 @@ class StartChildTests(unittest.IsolatedAsyncioTestCase):
             open_mock.assert_not_called()
             self.srv.getValue.assert_not_called()
 
+    @gen_test
     async def test_full_config_can_create_child(self):
         data = _make_config(id="child1", port=8101, parent="admin")._asdict()
         rt, open_mock = await self._start(data)
@@ -221,22 +227,23 @@ class StartChildTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(open_mock.call_args[0][0].id, "child1")
         self.srv.addValue.assert_awaited_once()
 
+    @gen_test
     async def test_event_loop_runs_while_opening_service(self):
         data = _make_config(id="child1", port=8101, parent="admin")._asdict()
         self.srv.getValue = mock.AsyncMock(return_value=data)
         self.srv._wait_http_ready = mock.AsyncMock(return_value={"pid": 321})
         self.srv.postJson = mock.AsyncMock(return_value=[])
-        loop = self.srv._ioloop.asyncio_loop
         callback_ran = threading.Event()
 
         def slow_open(config):
-            loop.call_soon_threadsafe(callback_ran.set)
+            self.io_loop.add_callback(callback_ran.set)
             return callback_ran.wait(timeout=3)
 
         with mock.patch.object(xs, "open_service", side_effect=slow_open):
             result = await self.srv._start_child(None, {"id": "child1"})
         self.assertEqual(result, {"id": "child1", "pid": 321})
 
+    @gen_test
     async def test_failed_registration_requires_matching_readback(self):
         data = _make_config(id="child1", port=8101, parent="admin")._asdict()
         for registered in (None, dict(data, port=8102), data):
@@ -249,6 +256,7 @@ class StartChildTests(unittest.IsolatedAsyncioTestCase):
                     self.assertIs(result, False)
                     self.srv.postJson.assert_not_awaited()
 
+    @gen_test
     async def test_stored_config_can_be_started_by_id_only(self):
         stored = _make_config(id="child2", port=8102, parent="admin")._asdict()
         rt, open_mock = await self._start({"id": "child2"}, stored=stored)
@@ -256,6 +264,7 @@ class StartChildTests(unittest.IsolatedAsyncioTestCase):
         open_mock.assert_called_once()
         self.srv.addValue.assert_not_called()
 
+    @gen_test
     async def test_invalid_config_is_rejected(self):
         for overrides in (
             {"plugin": "administrator.encryption"},
@@ -270,17 +279,20 @@ class StartChildTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(rt, overrides)
             open_mock.assert_not_called()
 
+    @gen_test
     async def test_refuses_self(self):
         rt, open_mock = await self._start({"id": "admin"})
         self.assertFalse(rt)
         open_mock.assert_not_called()
 
+    @gen_test
     async def test_ready_response_without_pid(self):
         # /get_info 结果没有 pid 时不应崩溃，pid 返回 None
         data = _make_config(id="child4", port=8104)._asdict()
         rt, _ = await self._start(data, ready_return={"id": "child4"})
         self.assertEqual(rt, {"id": "child4", "pid": None})
 
+    @gen_test
     async def test_grandchildren_unreachable_is_tolerated(self):
         # 子服务 HTTP 不可达：本服务已启动成功，不能整体判失败
         data = _make_config(id="child5", port=8105)._asdict()
@@ -291,18 +303,21 @@ class StartChildTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("children_failed", rt)
         open_mock.assert_called_once()
 
+    @gen_test
     async def test_grandchild_failure_is_tolerated(self):
         data = _make_config(id="child6", port=8106)._asdict()
         rt, _ = await self._start(
             data, post_json_side_effect=[["gc1"], False])
         self.assertEqual(rt, {"id": "child6", "pid": 321})
 
+    @gen_test
     async def test_grandchildren_started(self):
         data = _make_config(id="child7", port=8107)._asdict()
         rt, _ = await self._start(
             data, post_json_side_effect=[["gc1"], {"id": "gc1"}])
         self.assertNotIn("children_failed", rt)
 
+    @gen_test
     async def test_waits_with_ready_timeout(self):
         data = _make_config(id="child8", port=8108)._asdict()
         self.srv.getValue = mock.AsyncMock(return_value=None)
@@ -318,6 +333,7 @@ class StartChildTests(unittest.IsolatedAsyncioTestCase):
             ready.call_args.kwargs.get("timeout"), xs.SERVICE_READY_TIMEOUT)
         self.assertEqual(rt, {"id": "child8", "pid": 321})
 
+    @gen_test
     async def test_stop_child_rejects_invalid_id(self):
         self.srv.getValue = mock.AsyncMock()
         rt = await self.srv._stop_child(None, {"id": "../evil"})
@@ -326,32 +342,37 @@ class StartChildTests(unittest.IsolatedAsyncioTestCase):
 
 
 @unittest.skipIf(xs is None, SKIP_REASON)
-class DeployChildValidationTests(unittest.IsolatedAsyncioTestCase):
-    async def asyncSetUp(self):
+class DeployChildValidationTests(AsyncTestCase):
+    def setUp(self):
+        super().setUp()
         self.srv = _bare_server()
         self.srv._install_plugin = mock.AsyncMock(return_value=True)
         self.srv.getValues = mock.AsyncMock(return_value={})
         self.srv.addValue = mock.AsyncMock(return_value=True)
         self.srv.delValue = mock.AsyncMock(return_value=True)
 
+    @gen_test
     async def test_rejects_invalid_id(self):
         rt = await self.srv._deploy_child(
             None, b"x=1", "ok.py", {"id": "../evil", "port": "9000"})
         self.assertFalse(rt)
         self.srv._install_plugin.assert_not_called()
 
+    @gen_test
     async def test_rejects_invalid_port(self):
         rt = await self.srv._deploy_child(
             None, b"x=1", "ok.py", {"id": "child", "port": "70000"})
         self.assertFalse(rt)
         self.srv._install_plugin.assert_not_called()
 
+    @gen_test
     async def test_rejects_invalid_plugin_file_name(self):
         rt = await self.srv._deploy_child(
             None, b"x=1", "bad-name.py", {"id": "child", "port": "9000"})
         self.assertFalse(rt)
         self.srv._install_plugin.assert_not_called()
 
+    @gen_test
     async def test_cleanup_when_start_raises(self):
         self.srv._start_child = mock.AsyncMock(side_effect=Exception("boom"))
         rt = await self.srv._deploy_child(
@@ -359,6 +380,7 @@ class DeployChildValidationTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(rt)
         self.srv.delValue.assert_awaited_once_with("child")
 
+    @gen_test
     async def test_dependency_failure_prevents_registration_and_start(self):
         self.srv._install_plugin.side_effect = xs.PluginDependencyError("pip failed")
         self.srv._start_child = mock.AsyncMock()
@@ -370,6 +392,7 @@ class DeployChildValidationTests(unittest.IsolatedAsyncioTestCase):
         self.srv.addValue.assert_not_called()
         self.srv._start_child.assert_not_called()
 
+    @gen_test
     async def test_cleanup_when_start_returns_false(self):
         self.srv._start_child = mock.AsyncMock(return_value=False)
         rt = await self.srv._deploy_child(
@@ -377,6 +400,7 @@ class DeployChildValidationTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(rt)
         self.srv.delValue.assert_awaited_once_with("child")
 
+    @gen_test
     async def test_no_cleanup_on_success(self):
         self.srv._start_child = mock.AsyncMock(
             return_value={"id": "child", "pid": 1})
@@ -387,8 +411,9 @@ class DeployChildValidationTests(unittest.IsolatedAsyncioTestCase):
 
 
 @unittest.skipIf(xs is None, SKIP_REASON)
-class PluginOpsTests(unittest.IsolatedAsyncioTestCase):
-    async def asyncSetUp(self):
+class PluginOpsTests(AsyncTestCase):
+    def setUp(self):
+        super().setUp()
         self.tmp = tempfile.mkdtemp()
         self.old_cwd = os.getcwd()
         self.plugins = os.path.join(self.tmp, PLUGIN_DIR)
@@ -403,10 +428,12 @@ class PluginOpsTests(unittest.IsolatedAsyncioTestCase):
         os.chdir(self.tmp)
         self.srv = _bare_server()
 
-    async def asyncTearDown(self):
+    def tearDown(self):
         os.chdir(self.old_cwd)
         shutil.rmtree(self.tmp, ignore_errors=True)
+        super().tearDown()
 
+    @gen_test
     async def test_clean_rejects_root_names(self):
         for bad in (".", "..", ".administrator", "administrator.encryption",
                     "administrator", "spawner", "a/b"):
@@ -416,26 +443,31 @@ class PluginOpsTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(os.path.isfile(os.path.join(
             self.plugins, "administrator", "encryption.py")))
 
+    @gen_test
     async def test_clean_removes_plugin_package(self):
         rt = await self.srv._clean_plugin(None, {"plugin": "bar"})
         self.assertTrue(rt)
         self.assertFalse(os.path.exists(os.path.join(self.plugins, "bar")))
 
+    @gen_test
     async def test_clean_removes_plugin_module(self):
         rt = await self.srv._clean_plugin(None, {"plugin": "foo"})
         self.assertTrue(rt)
         self.assertFalse(os.path.exists(os.path.join(self.plugins, "foo.py")))
 
+    @gen_test
     async def test_download_rejects_invalid_name(self):
         rt = await self.srv._download_plugin(None, {"plugin": "."})
         self.assertFalse(rt)
 
+    @gen_test
     async def test_download_module(self):
         rt = await self.srv._download_plugin(None, {"plugin": "foo"})
         self.assertIsInstance(rt, tuple)
         self.assertEqual(rt[1], "foo.py")
         self.assertEqual(rt[0], b"# foo\n")
 
+    @gen_test
     async def test_download_package(self):
         rt = await self.srv._download_plugin(None, {"plugin": "bar"})
         self.assertIsInstance(rt, tuple)
@@ -445,11 +477,13 @@ class PluginOpsTests(unittest.IsolatedAsyncioTestCase):
         # 临时 zip 不应残留
         self.assertFalse(os.path.exists(os.path.join(self.plugins, "bar.zip")))
 
+    @gen_test
     async def test_upload_rejects_unsupported_or_bad_names(self):
         for fname in ("evil.txt", "a-b.py", "..py", ".py"):
             rt = await self.srv._upload_plugin(None, b"x=1", fname, {})
             self.assertFalse(rt, fname)
 
+    @gen_test
     async def test_upload_module_becomes_package(self):
         rt = await self.srv._upload_plugin(None, b"print(1)\n", "OK.PY", {})
         self.assertTrue(rt)
@@ -458,6 +492,7 @@ class PluginOpsTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(os.path.exists(
             os.path.join(self.plugins, "OK.py")))
 
+    @gen_test
     async def test_upload_rejects_zip_traversal(self):
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w") as zipf:
@@ -466,6 +501,7 @@ class PluginOpsTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(rt)
         self.assertFalse(os.path.exists(os.path.join(self.tmp, "evil.py")))
 
+    @gen_test
     async def test_upload_rejects_zip_overwriting_other_plugin(self):
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w") as zipf:
@@ -475,6 +511,7 @@ class PluginOpsTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(os.path.exists(os.path.join(
             self.plugins, "administrator", "administrator.py")))
 
+    @gen_test
     async def test_upload_accepts_matching_package_zip(self):
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w") as zipf:

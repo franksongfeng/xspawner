@@ -17,6 +17,7 @@ import shutil
 import tempfile
 import unittest
 
+from tornado.testing import AsyncTestCase, gen_test
 from tornado.httpclient import AsyncHTTPClient
 from tornado.web import Application
 
@@ -41,10 +42,11 @@ def _write(path, data):
         f.write(data)
 
 
-class StaticRouteTests(unittest.IsolatedAsyncioTestCase):
+class StaticRouteTests(AsyncTestCase):
     """通过真实 HTTP 请求验证静态文件路由。"""
 
-    async def asyncSetUp(self):
+    def setUp(self):
+        super().setUp()
         if xs is None:
             self.skipTest(SKIP_REASON)
 
@@ -66,16 +68,17 @@ class StaticRouteTests(unittest.IsolatedAsyncioTestCase):
         self.server = self.app.listen(0, address="127.0.0.1")
         self.port = list(self.server._sockets.values())[0].getsockname()[1]
 
-    async def asyncTearDown(self):
+    def tearDown(self):
         self.server.stop()
         shutil.rmtree(self.tmp, ignore_errors=True)
-        await super().asyncTearDown()
+        super().tearDown()
 
     async def fetch(self, path):
         client = AsyncHTTPClient()
         return await client.fetch(
             "http://127.0.0.1:{}{}".format(self.port, path), raise_error=False)
 
+    @gen_test
     async def test_static_file(self):
         resp = await self.fetch("/static/hello.txt")
         self.assertEqual(resp.code, 200)
@@ -83,25 +86,30 @@ class StaticRouteTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(resp.headers.get("Content-Type").startswith("text/plain"))
         self.assertIn("no-cache", resp.headers.get("Cache-Control", ""))
 
+    @gen_test
     async def test_nested_static_file_and_content_type(self):
         resp = await self.fetch("/static/css/app.css")
         self.assertEqual(resp.code, 200)
         self.assertEqual(resp.body, b"body{color:red}\n")
         self.assertTrue(resp.headers.get("Content-Type").startswith("text/css"))
 
+    @gen_test
     async def test_missing_file_404(self):
         resp = await self.fetch("/static/missing.txt")
         self.assertEqual(resp.code, 404)
 
+    @gen_test
     async def test_service_dir_file_not_exposed(self):
         # 只暴露 <plugin>/static/，服务目录根下的文件不可见
         resp = await self.fetch("/static/logo.png")
         self.assertEqual(resp.code, 404)
 
+    @gen_test
     async def test_directory_403(self):
         resp = await self.fetch("/static/js")
         self.assertEqual(resp.code, 403)
 
+    @gen_test
     async def test_traversal_403(self):
         outside = os.path.join(self.tmp, "outside.txt")
         _write(outside, "outside")

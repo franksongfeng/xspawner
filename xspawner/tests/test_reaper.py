@@ -4,9 +4,14 @@
 
 """Spawner 子服务巡检（DrvHandler 调度与连续失败清理）的测试。"""
 
-import asyncio
+import time
 import unittest
+from datetime import timedelta
 from unittest import mock
+
+from tornado import gen
+from tornado.locks import Event
+from tornado.testing import AsyncTestCase, gen_test
 
 from xspawner.constants import Config
 
@@ -50,10 +55,11 @@ def _bare_server():
 
 
 @unittest.skipIf(admin is None, SKIP_REASON)
-class ChildReaperTests(unittest.IsolatedAsyncioTestCase):
-    async def asyncSetUp(self):
+class ChildReaperTests(AsyncTestCase):
+    def setUp(self):
+        super().setUp()
         self.srv = _bare_server()
-        self.srv._ioloop = xs.tornado.ioloop.IOLoop.current()
+        self.srv._ioloop = self.io_loop
         self.srv.getValues = mock.AsyncMock(return_value={})
         self.srv.postJson = mock.AsyncMock(return_value={"id": "child1"})
         self.srv.delValue = mock.AsyncMock(return_value=True)
@@ -63,12 +69,13 @@ class ChildReaperTests(unittest.IsolatedAsyncioTestCase):
         fields.update(overrides)
         return _config(**fields)._asdict()
 
+    @gen_test
     async def test_controller_schedules_inherited_reaper(self):
         self.assertIs(admin.Administrator._reap_dead_children, xs.Spawner._reap_dead_children)
         if xs.CHILD_REAP_INTERVAL <= 0:
             self.skipTest("子服务巡检已通过环境变量禁用")
 
-        polled = asyncio.Event()
+        polled = Event()
 
         async def get_values():
             polled.set()
@@ -76,12 +83,14 @@ class ChildReaperTests(unittest.IsolatedAsyncioTestCase):
 
         self.srv.getValues.side_effect = get_values
         controller = xs.DrvHandler(self.srv)
-        self.addAsyncCleanup(controller.stop)
-        now = asyncio.get_running_loop().time()
-        controller.start(now - xs.CHILD_REAP_INTERVAL)
-        await asyncio.wait_for(polled.wait(), timeout=1)
-        self.srv.getValues.assert_awaited_once()
+        controller.start(time.monotonic() - xs.CHILD_REAP_INTERVAL)
+        try:
+            await gen.with_timeout(timedelta(seconds=1), polled.wait())
+            self.srv.getValues.assert_awaited_once()
+        finally:
+            await controller.stop()
 
+    @gen_test
     async def test_dead_child_removed_after_threshold(self):
         self.srv.getValues.return_value = {"child1": self._child()}
         self.srv.postJson.side_effect = Exception("down")
@@ -94,6 +103,7 @@ class ChildReaperTests(unittest.IsolatedAsyncioTestCase):
             self.srv.delValue.assert_awaited_once_with("child1")
             close.assert_called_once_with("child1")
 
+    @gen_test
     async def test_failed_cleanup_preserves_registration_for_next_poll(self):
         self.srv.getValues.return_value = {"child1": self._child()}
         self.srv.postJson.side_effect = OSError("unreachable")
@@ -108,6 +118,7 @@ class ChildReaperTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(close.call_count, 3)
             self.assertNotIn("child1", self.srv._child_failures)
 
+    @gen_test
     async def test_alive_child_kept(self):
         self.srv.getValues.return_value = {"child1": self._child()}
         for _ in range(xs.CHILD_DEAD_THRESHOLD + 2):
@@ -115,6 +126,7 @@ class ChildReaperTests(unittest.IsolatedAsyncioTestCase):
         self.srv.delValue.assert_not_awaited()
         self.assertNotIn("child1", self.srv._child_failures)
 
+    @gen_test
     async def test_failure_counter_resets_after_success(self):
         self.srv.getValues.return_value = {"child1": self._child()}
         self.srv.postJson.side_effect = Exception("down")
@@ -127,6 +139,7 @@ class ChildReaperTests(unittest.IsolatedAsyncioTestCase):
         await self.srv._reap_dead_children()
         self.assertNotIn("child1", self.srv._child_failures)
 
+    @gen_test
     async def test_ignores_non_config_and_other_parent(self):
         self.srv.getValues.return_value = {
             "state": True,
@@ -136,6 +149,7 @@ class ChildReaperTests(unittest.IsolatedAsyncioTestCase):
         self.srv.postJson.assert_not_awaited()
         self.srv.delValue.assert_not_awaited()
 
+    @gen_test
     async def test_child_without_port_is_removed(self):
         self.srv.getValues.return_value = {"noport": self._child("noport", port=0)}
         with mock.patch.object(xs, "close_service", return_value=True):
@@ -144,6 +158,7 @@ class ChildReaperTests(unittest.IsolatedAsyncioTestCase):
         self.srv.postJson.assert_not_awaited()
         self.srv.delValue.assert_awaited_once_with("noport")
 
+    @gen_test
     async def test_reaping_guard(self):
         # 上一次巡检未结束时，新的回调直接返回，不会重复跑
         self.srv._reaping = True

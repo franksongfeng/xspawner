@@ -1,28 +1,33 @@
-import asyncio
-import unittest
+from asyncio import CancelledError
+from datetime import timedelta
 from unittest import mock
 
-from tornado.locks import Condition
+from tornado import gen
+from tornado.concurrent import Future
+from tornado.locks import Condition, Event
 from tornado.queues import Queue
+from tornado.testing import AsyncTestCase, gen_test
 
 from xspawner.xspawner import ApiHandler, Worker
 
 
-class RequestQueueTests(unittest.IsolatedAsyncioTestCase):
+class RequestQueueTests(AsyncTestCase):
     def setUp(self):
+        super().setUp()
         self.server = mock.Mock()
         self.server._req_queue = Queue()
 
     def enqueue(self, path):
-        result = asyncio.get_running_loop().create_future()
+        result = Future()
         condition = Condition()
         notified = condition.wait()
         self.server._req_queue.put_nowait((result, condition, path, {}, b"{}"))
         return result, notified
 
+    @gen_test
     async def test_cancelled_plugin_does_not_stop_next_request(self):
         async def cancelled(server, headers, data):
-            raise asyncio.CancelledError()
+            raise CancelledError()
 
         async def healthy(server, headers, data):
             return {"ok": True}
@@ -30,37 +35,38 @@ class RequestQueueTests(unittest.IsolatedAsyncioTestCase):
         with mock.patch.dict(ApiHandler.path_map, {"/cancel": cancelled, "/ok": healthy}):
             failed, first_notice = self.enqueue("/cancel")
             next_result, second_notice = self.enqueue("/ok")
-            worker = asyncio.create_task(Worker.loop(self.server))
+            worker = gen.convert_yielded(Worker.loop(self.server))
             try:
-                await asyncio.wait_for(self.server._req_queue.join(), 2)
+                await gen.with_timeout(timedelta(seconds=2), self.server._req_queue.join())
                 self.assertIs(failed.result(), False)
                 self.assertEqual(next_result.result(), {"ok": True})
                 self.assertTrue(first_notice.result())
                 self.assertTrue(second_notice.result())
             finally:
                 worker.cancel()
-                with self.assertRaises(asyncio.CancelledError):
+                with self.assertRaises(CancelledError):
                     await worker
 
+    @gen_test
     async def test_cancelling_busy_consumer_cancels_plugin(self):
-        started = asyncio.Event()
-        stopped = asyncio.Event()
+        started = Event()
+        stopped = Event()
 
         async def slow(server, headers, data):
             started.set()
             try:
-                await asyncio.Event().wait()
+                await Event().wait()
             finally:
                 stopped.set()
 
         with mock.patch.dict(ApiHandler.path_map, {"/slow": slow}):
             self.enqueue("/slow")
-            worker = asyncio.create_task(Worker.loop(self.server))
+            worker = gen.convert_yielded(Worker.loop(self.server))
             try:
-                await asyncio.wait_for(started.wait(), 2)
+                await gen.with_timeout(timedelta(seconds=2), started.wait())
             finally:
                 worker.cancel()
-                with self.assertRaises(asyncio.CancelledError):
-                    await asyncio.wait_for(worker, 2)
+                with self.assertRaises(CancelledError):
+                    await worker
             self.assertTrue(stopped.is_set())
-            await asyncio.wait_for(self.server._req_queue.join(), 2)
+            await gen.with_timeout(timedelta(seconds=2), self.server._req_queue.join())

@@ -1,9 +1,10 @@
 """Cluster-scoped Caddy routes and optimistic concurrency."""
 
 import json
-import unittest
 from types import SimpleNamespace
 from unittest import mock
+
+from tornado.testing import AsyncTestCase, gen_test
 
 from xspawner import proxy
 
@@ -13,7 +14,7 @@ def response(code, routes=None, etag=None):
                            headers={"ETag": etag} if etag else {})
 
 
-class CaddyRouteTests(unittest.IsolatedAsyncioTestCase):
+class CaddyRouteTests(AsyncTestCase):
     def route(self, cluster, service_id="admin", port=8000):
         with mock.patch.object(proxy, "CLUSTER", cluster):
             return proxy._route_obj("example.com", service_id, port)
@@ -30,6 +31,7 @@ class CaddyRouteTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(upstream["handle"][0]["strip_path_prefix"], path)
             self.assertEqual(upstream["handle"][1]["upstreams"], [{"dial": f"127.0.0.1:{port}"}])
 
+    @gen_test
     async def test_add_retries_conflict_without_losing_concurrent_route(self):
         sibling = self.route("cluster2", port=9000)
         with mock.patch.object(proxy, "CLUSTER", "cluster1"), \
@@ -46,6 +48,7 @@ class CaddyRouteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(patch_call.kwargs["etag"], "new")
         self.assertEqual(json.loads(patch_call.args[2]), [self.route("cluster1"), sibling])
 
+    @gen_test
     async def test_delete_keeps_sibling_cluster_route(self):
         first = self.route("cluster1")
         sibling = self.route("cluster2", port=9000)
@@ -57,6 +60,7 @@ class CaddyRouteTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(await proxy.caddy_del_route("example.com", "admin"))
         self.assertEqual(json.loads(fetch.await_args.args[2]), [sibling])
 
+    @gen_test
     async def test_existing_id_for_different_path_is_preserved(self):
         existing = self.route("cluster-extra")
         with mock.patch.object(proxy, "CLUSTER", "cluster"), \

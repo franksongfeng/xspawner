@@ -14,6 +14,8 @@ import tempfile
 import unittest
 from unittest import mock
 
+from tornado.testing import AsyncTestCase, gen_test
+
 try:
     from xspawner import xspawner as xs
 except Exception as exc:            # pragma: no cover - 仅影响依赖不全的开发机
@@ -53,7 +55,8 @@ class _NullLogger:
 
 
 @unittest.skipIf(xs is None, SKIP_REASON)
-class PostAsyncTimeoutTests(unittest.IsolatedAsyncioTestCase):
+class PostAsyncTimeoutTests(AsyncTestCase):
+    @gen_test
     async def test_post_async_passes_request_timeout(self):
         client = mock.Mock()
         client.fetch = mock.AsyncMock(return_value=_json_response())
@@ -65,6 +68,7 @@ class PostAsyncTimeoutTests(unittest.IsolatedAsyncioTestCase):
         kwargs = client.fetch.call_args.kwargs
         self.assertEqual(kwargs.get("request_timeout"), xs.HTTP_REQUEST_TIMEOUT)
 
+    @gen_test
     async def test_post_async_accepts_explicit_timeout(self):
         client = mock.Mock()
         client.fetch = mock.AsyncMock(return_value=_json_response())
@@ -73,6 +77,7 @@ class PostAsyncTimeoutTests(unittest.IsolatedAsyncioTestCase):
             await xs.postAsync("http://127.0.0.1:8000/x", {}, b"{}", timeout=42)
         self.assertEqual(client.fetch.call_args.kwargs.get("request_timeout"), 42)
 
+    @gen_test
     async def test_post_async_file_passes_request_timeout(self):
         fd, path = tempfile.mkstemp(suffix=".py")
         os.close(fd)
@@ -93,6 +98,7 @@ class PostAsyncTimeoutTests(unittest.IsolatedAsyncioTestCase):
         finally:
             os.unlink(path)
 
+    @gen_test
     async def test_post_json_passes_explicit_timeout(self):
         srv = object.__new__(xs.Spawner)
         srv._logger = _NullLogger()
@@ -105,6 +111,7 @@ class PostAsyncTimeoutTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result, 1)
         self.assertEqual(client.fetch.call_args.kwargs.get("request_timeout"), 5)
 
+    @gen_test
     async def test_wait_http_ready_cancels_stalled_probe_before_retry(self):
         srv = object.__new__(xs.Spawner)
         stalled = xs.tornado.concurrent.Future()
@@ -122,6 +129,7 @@ class PostAsyncTimeoutTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(info, {"pid": 2})
         self.assertEqual(len(attempts), 2)
 
+    @gen_test
     async def test_wait_http_ready_skips_old_pid(self):
         srv = object.__new__(xs.Spawner)
         srv._logger = _NullLogger()

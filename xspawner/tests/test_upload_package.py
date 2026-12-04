@@ -15,6 +15,8 @@ from unittest import mock
 
 import xspawner.xspawner as xs
 import xspawner.validation as validation
+from tornado.testing import AsyncTestCase, gen_test
+
 from xspawner.plugins.administrator import administrator as admin
 
 
@@ -39,8 +41,9 @@ def _zip_demo(source):
     return buf.getvalue()
 
 
-class UploadPackageTests(unittest.IsolatedAsyncioTestCase):
+class UploadPackageTests(AsyncTestCase):
     def setUp(self):
+        super().setUp()
         self.tmp = tempfile.mkdtemp(prefix="xspawner-upload-test-")
         self.addCleanup(shutil.rmtree, self.tmp, True)
         patches = [
@@ -53,6 +56,7 @@ class UploadPackageTests(unittest.IsolatedAsyncioTestCase):
         self.srv = object.__new__(xs.Spawner)
         self.srv._logger = _NullLogger()
 
+    @gen_test
     async def test_py_becomes_package_and_overwrites_old(self):
         old_module = os.path.join(self.tmp, "demo.py")
         with open(old_module, "wb") as f:
@@ -77,6 +81,7 @@ class UploadPackageTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(os.path.exists(os.path.join(old_pkg, "old.py")))
         self.assertFalse(os.path.exists(os.path.join(nested, "keep.txt")))
 
+    @gen_test
     async def test_zip_overwrites_package(self):
         pkg = os.path.join(self.tmp, "demo")
         os.makedirs(pkg)
@@ -96,6 +101,7 @@ class UploadPackageTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("class Demo", f.read())
         self.assertFalse(os.path.exists(os.path.join(pkg, "old.py")))
 
+    @gen_test
     async def test_zip_without_init_is_rejected(self):
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w") as z:
@@ -110,6 +116,7 @@ class UploadPackageTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(ok)
         self.assertTrue(os.path.exists(old))
 
+    @gen_test
     async def test_zip_broken_init_is_normalized(self):
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w") as z:
@@ -126,6 +133,7 @@ class UploadPackageTests(unittest.IsolatedAsyncioTestCase):
             init = f.read()
         self.assertIn("from .impl import Demo", init)
 
+    @gen_test
     async def test_create_installs_metadata_before_importing_plugin(self):
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w") as z:
@@ -150,6 +158,7 @@ class UploadPackageTests(unittest.IsolatedAsyncioTestCase):
             "requests>=2", "click[extra]>=8",
         ])
 
+    @gen_test
     async def test_start_page_installs_renamed_zip_under_its_package_name(self):
         srv = _administrator()
         srv.getValues = mock.AsyncMock(return_value={})
@@ -199,11 +208,13 @@ class UploadPackageTests(unittest.IsolatedAsyncioTestCase):
             xs.sys.executable, "-m", "pip", "install", "--no-input", "--", "pysmb"])
         return srv, ui
 
+    @gen_test
     async def test_upgrade_page_installs_new_requirement(self):
         srv, ui = await self.run_upgrade_page()
         srv._upgrade_child.assert_awaited_once_with(None, {"id": "child"})
         ui["put_success"].assert_called_once()
 
+    @gen_test
     async def test_upgrade_page_installs_renamed_zip(self):
         srv, ui = await self.run_upgrade_page(zip_filename="发布包 (2).zip")
         srv._upgrade_child.assert_awaited_once_with(None, {"id": "child"})
@@ -221,6 +232,7 @@ class UploadPackageTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError, "有效的 ZIP"):
             admin._get_plugin_upload_target({"filename": "发布包.zip", "content": b"class Demo: pass\n"})
 
+    @gen_test
     async def test_upgrade_page_keeps_service_running_on_dependency_failure(self):
         pkg = os.path.join(self.tmp, "demo")
         os.mkdir(pkg)
@@ -234,6 +246,7 @@ class UploadPackageTests(unittest.IsolatedAsyncioTestCase):
         with open(init, "rb") as source:
             self.assertEqual(source.read(), b"# original")
 
+    @gen_test
     async def test_pip_failure_preserves_existing_plugin(self):
         pkg = os.path.join(self.tmp, "demo")
         os.makedirs(pkg)
@@ -254,6 +267,7 @@ class UploadPackageTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(source.read(), b"# old plugin\n")
         self.assertEqual(os.listdir(self.tmp), ["demo"])
 
+    @gen_test
     async def test_invalid_metadata_stops_creation_before_pip(self):
         uploaded = b'# /// script\n# dependencies = ["package=>1"]\n# ///\n'
         with mock.patch.object(xs.subprocess, "run") as pip:
@@ -263,6 +277,7 @@ class UploadPackageTests(unittest.IsolatedAsyncioTestCase):
         pip.assert_not_called()
         self.assertEqual(os.listdir(self.tmp), [])
 
+    @gen_test
     async def test_expected_class_mismatch_restores_old(self):
         pkg = os.path.join(self.tmp, "demo")
         os.makedirs(pkg)
