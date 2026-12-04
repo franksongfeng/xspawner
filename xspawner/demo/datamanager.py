@@ -17,7 +17,7 @@ from pywebio.output import *                   # NOQA
 from pywebio.pin import *                      # NOQA
 from pywebio.session import *                  # NOQA
 
-from xspawner.xspawner import Spawner, UiHandler       # NOQA
+from xspawner.xspawner import Manager, UiHandler       # NOQA
 
 
 ##############################################################################
@@ -35,7 +35,7 @@ _esc = lambda s: html.escape(str(s), quote=True)
 # Classes
 ##############################################################################
 
-class DataManager(Spawner):
+class DataManager(Manager):
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)

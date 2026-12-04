@@ -167,7 +167,7 @@ def _make_config(**overrides):
 
 def _bare_server(config=None):
     """绕过 __init__（不建 Log/HTTPServer），只给方法测试提供最小状态。"""
-    srv = object.__new__(xs.Spawner)
+    srv = object.__new__(xs.Manager)
     srv._config = config or _make_config()
     srv._logger = _NullLogger()
     return srv

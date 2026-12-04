@@ -53,7 +53,7 @@ class UploadPackageTests(AsyncTestCase):
         for patch in patches:
             patch.start()
             self.addCleanup(patch.stop)
-        self.srv = object.__new__(xs.Spawner)
+        self.srv = object.__new__(xs.Manager)
         self.srv._logger = _NullLogger()
 
     @gen_test
@@ -123,7 +123,7 @@ class UploadPackageTests(AsyncTestCase):
             z.writestr("demo/__init__.py",
                        "from .missing import Manager\n")
             z.writestr("demo/impl.py",
-                       "class Demo(Spawner):\n    pass\n")
+                       "class Demo(Manager):\n    pass\n")
 
         ok = await self.srv._upload_plugin(
             None, buf.getvalue(), "demo.zip", {})
@@ -141,7 +141,7 @@ class UploadPackageTests(AsyncTestCase):
                        '# /// script\n# dependencies = ["requests>=2"]\n# ///\n')
             z.writestr("demo/impl.py",
                        '# /// script\n# dependencies = ["click[extra]>=8", "requests>=2"]\n# ///\n'
-                       'class Demo(Spawner):\n    pass\n')
+                       'class Demo(Manager):\n    pass\n')
 
         with mock.patch.object(xs.subprocess, "run") as pip:
             def find_class(stem):
