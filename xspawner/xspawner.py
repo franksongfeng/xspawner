@@ -32,7 +32,7 @@ import io
 import tempfile
 from urllib.parse import urlparse
 import ipaddress
-import asyncio
+from asyncio import CancelledError
 
 
 # Third Libraries
@@ -535,6 +535,14 @@ class ProxyHandler(tornado.web.RequestHandler):
         await self._proxy("OPTIONS")
 
 
+async def _wait_for_task_exit(task):
+    """等待已取消任务完成清理。"""
+    try:
+        await task
+    except (CancelledError, Exception):
+        pass
+
+
 class DrvHandler:
     """调度服务实例上的延时或周期协程方法，时间单位为秒。"""
 
@@ -580,15 +588,13 @@ class DrvHandler:
                 continue
             offset, period, condition = schedule
             bound_method = method.__get__(self._service)
-            self._tasks.append(asyncio.create_task(
-                self._run(bound_method, period, started_at + offset, condition),
-                name=f"DrvHandler.{name}",
+            self._tasks.append(tornado.gen.convert_yielded(
+                self._run(bound_method, period, started_at + offset, condition)
             ))
 
     async def _run(self, method, period, deadline, condition):
-        loop = asyncio.get_running_loop()
         while not self._stopped:
-            await asyncio.sleep(max(0, deadline - loop.time()))
+            await tornado.gen.sleep(max(0, deadline - time.monotonic()))
             try:
                 if condition is not None:
                     finished = condition(self._service)
@@ -604,7 +610,7 @@ class DrvHandler:
                 return
 
             # 沿用启动时的时间表，跳过执行期间错过的周期。
-            elapsed_periods = math.floor((loop.time() - deadline) / period)
+            elapsed_periods = math.floor((time.monotonic() - deadline) / period)
             deadline += max(1, elapsed_periods + 1) * period
 
     async def stop(self):
@@ -614,7 +620,7 @@ class DrvHandler:
             for task in self._tasks:
                 task.cancel()
         if self._tasks:
-            await asyncio.gather(*self._tasks, return_exceptions=True)
+            await tornado.gen.multi([_wait_for_task_exit(task) for task in self._tasks])
             self._tasks.clear()
 
 
@@ -804,12 +810,22 @@ class Worker(Workerable):
                 if isinstance(params, tuple):
                     args = (self, headers, *params) if params else (self,)
                     # 插件任务取消作为本次请求的结果；消费者自身取消仍向外传播。
-                    res, = await asyncio.gather(call_cbf(fun, *args), return_exceptions=True)
-                    if isinstance(res, asyncio.CancelledError):
+                    handler = tornado.gen.convert_yielded(call_cbf(fun, *args))
+                    completed = tornado.concurrent.Future()
+                    tornado.concurrent.future_add_done_callback(
+                        handler, lambda _: tornado.concurrent.future_set_result_unless_cancelled(completed, None)
+                    )
+                    try:
+                        await completed
+                    except CancelledError:
+                        handler.cancel()
+                        await _wait_for_task_exit(handler)
+                        raise
+                    if handler.cancelled():
                         self.wLog(f"request handler cancelled: {path}")
                         res = False
-                    elif isinstance(res, Exception):
-                        raise res
+                    else:
+                        res = handler.result()
                     if any([isinstance(res, t) for t in (str, bool, dict , int, float, list, tuple)]):
                         if not future.done():
                             future.set_result(res)
@@ -834,7 +850,7 @@ class Worker(Workerable):
 
 
     def start(self):
-        self._started_at = self._ioloop.asyncio_loop.time()
+        self._started_at = time.monotonic()
         self.iLog("start BEG")
         self._fatal = False
         self._stopping = False
@@ -1310,17 +1326,16 @@ class Spawner(Worker): # NOQA
             return False
 
         # 写入 unit 和等待 systemctl 都是同步操作。
-        loop = self._ioloop.asyncio_loop
-        if not await loop.run_in_executor(None, open_service, child_config):
+        if not await self._ioloop.run_in_executor(None, open_service, child_config):
             self.eLog(f"failed to start child {child_config}!")
             return False
 
         # 等待子服务真正可用：socket activation 下端口在应用启动前就已监听，
         # 不能用 wait_port_sync 判断就绪，必须以 /get_info 返回为准。
         child_addr = self.getLocalAddr(child_config.port)
-        # Run retries inside an asyncio task so PyWebIO receives the final
+        # Run retries inside a separate task so PyWebIO receives the final
         # result, even if an intermediate probe raises during startup.
-        info = await asyncio.ensure_future(self._wait_http_ready(
+        info = await tornado.gen.convert_yielded(self._wait_http_ready(
             child_addr, timeout=SERVICE_READY_TIMEOUT,
             service_id=child_id))
         if not isinstance(info, dict):
@@ -1452,7 +1467,7 @@ class Spawner(Worker): # NOQA
                     if probe.cancel():
                         try:
                             await probe
-                        except asyncio.CancelledError:  # Tornado 6 没有单独的公开取消异常
+                        except CancelledError:
                             pass
             except Exception:
                 info = None
@@ -1971,7 +1986,7 @@ async def postAsyncFile(url: str, filepath: str, fileargs: dict = None,
             raise_error=False,        # 显式关闭：让下方 if res.code 生效
             request_timeout=timeout,
         )
-    except asyncio.CancelledError:
+    except CancelledError:
         raise Exception(f"postAsyncFile {url}: CancelledError")
     except Exception as e:
         raise Exception(f"postAsyncFile {url}: "
@@ -2013,7 +2028,7 @@ async def postAsync(url, headers, body, timeout: float = HTTP_REQUEST_TIMEOUT):
             raise_error=False,        # 显式关闭：让下方 if res.code 生效
             request_timeout=timeout,
         )
-    except asyncio.CancelledError:
+    except CancelledError:
         raise Exception(f"postAsync {url}: CancelledError")
     except Exception as e:
         raise Exception(f"postAsync {url}: {type(e).__name__}: {e}")
