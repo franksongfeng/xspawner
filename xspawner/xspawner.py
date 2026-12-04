@@ -454,8 +454,15 @@ class UiHandler:
 
     def __new__(cls, path, srv):
         f = cls.path_map[path]
+        if inspect.iscoroutinefunction(inspect.unwrap(f)):
+            # PyWebIO 的 config 装饰器可能把协程包装成同步函数。
+            @functools.wraps(f)
+            async def application():
+                return await f(srv)
+        else:
+            application = functools.partial(f, srv)
         WIOHandler = pywebio.platform.tornado.webio_handler(
-            functools.partial(f, srv),
+            application,
             reconnect_timeout=3,
             allowed_origins=['*']
         )

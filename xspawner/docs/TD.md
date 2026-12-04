@@ -173,7 +173,8 @@ docker --context xspawner-prod logs xspawner-default-admin
 ```
 
 ### 未来
-- AAA：完善服务的鉴权和权限
+- Auth：完善服务的鉴权和权限
+- TLS：`internal`场景下实现 https 访问
 
 
 ### 历史样例
