@@ -30,20 +30,14 @@ ss -lnt 'sport = :8000'
 
 ```bash
 REGISTRY=crpi-m4bj6bz4tut6oeyx.cn-hangzhou.personal.cr.aliyuncs.com
-REMOTE_TAG=latest
+REMOTE_TAG=v0.7.42
 LOCAL_IMAGE=xspawner:latest
 
 read -r -p 'ACR 用户名: ' ACR_USER
 docker login --username "$ACR_USER" "$REGISTRY"
 ```
 
-截至 2026 年 12 月 5 日核对，阿里云仓库的 `latest` 标签返回 `not found`，`v0.7.42` 标签已验证可用。当前部署请先把远端标签设为 `v0.7.42`。仓库发布 `latest` 后，可以直接使用上一步的 `REMOTE_TAG=latest`。
-
-```bash
-REMOTE_TAG=v0.7.42
-```
-
-运行下面的命令拉取所选镜像，并为同一份镜像添加本地标签 `xspawner:latest`。实际应用版本和摘要以下面的检查结果为准。
+需要使用其他已发布版本时，修改 `REMOTE_TAG`。拉取后统一添加本地标签 `xspawner:latest`。
 
 ```bash
 REMOTE_IMAGE="$REGISTRY/lepli/xspawner:$REMOTE_TAG"
