@@ -128,11 +128,8 @@ def parse_connection_str(conn_str: str) -> dict:
     raise ValueError(f"Invalid category: {category}")
 
 
-async def open_database(conn: str, mmod: Optional[str] = None):
-    '''
-    初始化连接并建表
-    (去 store 模块中查找模型类)
-    '''
+async def open_database(conn: str, plugin_module: Optional[str] = None):
+    """初始化连接，并为存储模块及可选的插件模块注册模型和建表。"""
     scheme, separator, _ = conn.partition("://")
     if not separator or scheme.lower() not in ("sqlite", "postgres", "postgresql", "asyncpg", "psycopg"):
         raise ValueError(f"Unsupported database scheme: {scheme if separator else ''}")
@@ -144,7 +141,7 @@ async def open_database(conn: str, mmod: Optional[str] = None):
     await Tortoise.init(
         db_url=conn,
         modules={
-            'models': [__name__, mmod] if mmod else [__name__]
+            'models': [__name__, plugin_module] if plugin_module else [__name__]
         },
         **options,
     )

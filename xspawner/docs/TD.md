@@ -77,7 +77,7 @@ flowchart TD
 
 ### Store
 
-每个服务实例在集群共享的 SQLite 数据库中使用独立的状态表 `t_<服务 ID>`。服务启动时先调用 `set_store_table(service_id)` 指定表名，再调用 `open_database()` 初始化数据库。
+每个服务实例在集群共享的 SQLite 数据库中使用独立的状态表 `t_<服务 ID>`。服务启动时先调用 `set_store_table(service_id)` 指定表名，再调用 `open_database(conn, plugin_module=...)` 初始化数据库并注册插件的 ORM 模型。
 
 | 字段 | 定义 |
 | --- | --- |

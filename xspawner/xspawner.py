@@ -1039,10 +1039,10 @@ class Worker(Workerable):
         self.iLog("add_store BEG")
         try:
             connection_str = LOCAL_DB_URL
-            extra_model_mod = "{}.{}".format(PLUGIN_PKG, self._config.plugin)
+            plugin_module = "{}.{}".format(PLUGIN_PKG, self._config.plugin)
             # 每个服务实例用自己的状态表 t_<服务标识>，必须在建表前设定
             set_store_table(self._config.id)
-            await open_database(connection_str, extra_model_mod)
+            await open_database(connection_str, plugin_module=plugin_module)
             # 服务自身的配置在 self._config 中；
             # 子服务的配置由父服务（一般是 administrator）创建时写入状态表。
             self.iLog("add_store END")
