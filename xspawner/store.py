@@ -569,10 +569,11 @@ def backup_database(conn: str, outfile: str = None) -> bool:
 # ============================================================================
 
 # 有键模型
+# id: 自定义字符串或UUID/GUID标准字符串
 class IdentifiedModel(models.ModelMeta):
     def __new__(cls, name, bases, attrs):
         if "id" not in attrs:
-            attrs['id'] = fields.CharField(max_length=255, pk=True)
+            attrs['id'] = fields.CharField(max_length=36, pk=True)
         if '__str__' not in attrs:
             def auto_str(self):
                 return f"{name}({self.id})"
