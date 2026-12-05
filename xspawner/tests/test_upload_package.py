@@ -161,7 +161,7 @@ class UploadPackageTests(AsyncTestCase):
     @gen_test
     async def test_start_page_installs_renamed_zip_under_its_package_name(self):
         srv = _administrator()
-        srv.getValues = mock.AsyncMock(return_value={})
+        srv.checkId = mock.AsyncMock(return_value=False)
         srv._start_child = mock.AsyncMock(return_value=True)
         srv._test_child = mock.AsyncMock(return_value=True)
         form = {
@@ -180,6 +180,7 @@ class UploadPackageTests(AsyncTestCase):
                 mock.patch.dict(os.environ):
             await xs.UiHandler.path_map["/start_service"](srv)
 
+        srv.checkId.assert_awaited_once_with("child")
         load_class.assert_called_once_with("demo")
         self.assertEqual(srv._start_child.await_args.args[1]["plugin"], "demo")
         self.assertTrue(os.path.isfile(os.path.join(self.tmp, "demo", "__init__.py")))

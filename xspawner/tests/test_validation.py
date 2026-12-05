@@ -347,6 +347,7 @@ class DeployChildValidationTests(AsyncTestCase):
         super().setUp()
         self.srv = _bare_server()
         self.srv._install_plugin = mock.AsyncMock(return_value=True)
+        self.srv.checkId = mock.AsyncMock(return_value=False)
         self.srv.getValues = mock.AsyncMock(return_value={})
         self.srv.addValue = mock.AsyncMock(return_value=True)
         self.srv.delValue = mock.AsyncMock(return_value=True)
@@ -371,6 +372,16 @@ class DeployChildValidationTests(AsyncTestCase):
             None, b"x=1", "bad-name.py", {"id": "child", "port": "9000"})
         self.assertFalse(rt)
         self.srv._install_plugin.assert_not_called()
+
+    @gen_test
+    async def test_rejects_existing_id_before_listing_ungrouped_records(self):
+        self.srv.checkId.return_value = True
+        rt = await self.srv._deploy_child(
+            None, b"x=1", "ok.py", {"id": "child", "port": "9000"})
+        self.assertFalse(rt)
+        self.srv.checkId.assert_awaited_once_with("child")
+        self.srv.getValues.assert_not_awaited()
+        self.srv._install_plugin.assert_not_awaited()
 
     @gen_test
     async def test_cleanup_when_start_raises(self):

@@ -16,6 +16,7 @@ from contextlib import asynccontextmanager
 
 import asyncpg
 from tornado.ioloop import IOLoop
+from tortoise.exceptions import OperationalError
 from tortoise.transactions import in_transaction
 from tortoise import Tortoise, fields, models
 from urllib.parse import quote_plus, unquote_plus
@@ -154,6 +155,29 @@ async def open_database(conn: str, mmod: Optional[str] = None):
     if get_database_category() == "sqlite":
         await get_database_connection().execute_query("PRAGMA journal_mode=WAL;")
         await get_database_connection().execute_query("PRAGMA busy_timeout=5000;")  # 可选：等待锁超时 5 秒
+
+    await _ensure_state_agg_column()
+
+
+async def _ensure_state_agg_column() -> None:
+    connection = get_database_connection()
+    table = _quote_pg_ident(StateModel._meta.db_table)
+    if get_database_category() == "postgres":
+        await connection.execute_query(f'ALTER TABLE {table} ADD COLUMN IF NOT EXISTS "agg" VARCHAR(36)')
+        return
+
+    table_info = f"PRAGMA table_info({table})"
+    columns = await connection.execute_query_dict(table_info)
+    if any(column["name"] == "agg" for column in columns):
+        return
+
+    try:
+        await connection.execute_query(f'ALTER TABLE {table} ADD COLUMN "agg" VARCHAR(36)')
+    except OperationalError:
+        # 另一个进程可能已在检查后添加了该列。
+        columns = await connection.execute_query_dict(table_info)
+        if not any(column["name"] == "agg" for column in columns):
+            raise
 
 
 def get_database_connection():
@@ -622,14 +646,20 @@ class TieredModel(IdentifiedModel):
 class StateModel(models.Model, metaclass=IdentifiedModel):
     # 表名不写死：由 set_state_table() 在启动时设为 t_<服务标识>，
     # 因此无需 Meta 类；若绕过 set_state_table() 直接使用，Tortoise 会用默认表名 statemodel。
+    agg = fields.CharField(max_length=36, null=True)
     value = fields.JSONField(null=True)                 # 状态值
 
     @classmethod
-    async def getValues(cls) -> dict:
-        """返回本服务状态表里的全部键值（含子服务配置行）。"""
+    async def getAggs(cls) -> list:
+        """返回去重后的 agg 列表，包含已有记录中的 None。"""
+        return await cls.all().distinct().values_list("agg", flat=True)
+
+    @classmethod
+    async def getValues(cls, agg=None) -> dict:
+        """按 agg 返回键值，默认只返回 agg 为 None 的记录。"""
         _logger.info(f"getValues BEG table={cls._meta.db_table}")
         try:
-            models = await cls.all()
+            models = await cls.filter(agg=agg)
             rt = {m.id: m.value for m in models}
             _logger.info(f"getValues END {len(rt)}")
             return rt
@@ -656,7 +686,14 @@ class StateModel(models.Model, metaclass=IdentifiedModel):
             return None
 
     @classmethod
-    async def addValue(cls, id: str, value) -> bool:
+    async def checkId(cls, id: str) -> bool:
+        """判断指定的状态键是否存在。"""
+        if not id:
+            return False
+        return await cls.filter(id=id).exists()
+
+    @classmethod
+    async def addValue(cls, id: str, value, agg=None) -> bool:
         """新增一个键值；键已存在时不覆盖并返回 False。"""
         _logger.info(f"addValue BEG id={id} type={type(value).__name__}")
         if not id:
@@ -665,7 +702,8 @@ class StateModel(models.Model, metaclass=IdentifiedModel):
         try:
             await cls.create(
                 id=id,
-                value=value
+                value=value,
+                agg=agg,
             )
             _logger.info(f"addValue END {id} created")
             return True
@@ -674,27 +712,21 @@ class StateModel(models.Model, metaclass=IdentifiedModel):
             return False
 
     @classmethod
-    async def setValue(cls, id: str, value) -> bool:
-        """写入一个键值；键不存在时新建，存在时覆盖。"""
-        _logger.info(f"setValue BEG id={id} type={type(value).__name__}")
+    async def updateValue(cls, id: str, value) -> bool:
+        """更新已有键的值，键不存在时返回 False。"""
+        _logger.info(f"updateValue BEG id={id} type={type(value).__name__}")
         if not id:
-            _logger.warning("setValue: empty id")
+            _logger.warning("updateValue: empty id")
             return False
         try:
-            model = await cls.get_or_none(id=id)
-            if model:
-                model.value = value
-                await model.save()
-                _logger.info(f"setValue END {id} updated")
-            else:
-                await cls.create(
-                    id=id,
-                    value=value
-                )
-                _logger.info(f"setValue END {id} created")
+            updated = await cls.filter(id=id).update(value=value)
+            if not updated:
+                _logger.info(f"updateValue END {id} no-hit")
+                return False
+            _logger.info(f"updateValue END {id} updated")
             return True
         except Exception as e:
-            _logger.error(f"setValue EXP {id}: {e}")
+            _logger.error(f"updateValue EXP {id}: {e}")
             return False
 
     @classmethod
@@ -705,11 +737,10 @@ class StateModel(models.Model, metaclass=IdentifiedModel):
             _logger.warning("delValue: empty id")
             return False
         try:
-            model = await cls.get_or_none(id=id)
-            if model is None:
+            deleted = await cls.filter(id=id).delete()
+            if not deleted:
                 _logger.info(f"delValue END {id} no-hit")
                 return False
-            await model.delete()
             _logger.info(f"delValue END {id} deleted")
             return True
         except Exception as e:

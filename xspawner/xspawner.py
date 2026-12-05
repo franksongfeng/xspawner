@@ -636,28 +636,40 @@ class Workerable(object):
     def __init__(self, config: Config, **others):
         raise NotImplementedError
 
-    def getAddr(self):
-        raise NotImplementedError
-
-    def getLocalAddr(self, port):
-        raise NotImplementedError
+    # config
 
     def getConfig(self):
         raise NotImplementedError
 
-    async def getValues(self):
+    # store
+
+    async def getAggs(self):
+        raise NotImplementedError
+
+    async def getValues(self, agg=None):
         raise NotImplementedError
 
     async def getValue(self, id):
         raise NotImplementedError
 
-    async def addValue(self, id, value):
+    async def checkId(self, id: str) -> bool:
         raise NotImplementedError
 
-    async def setValue(self, id, value):
+    async def addValue(self, id, value, agg=None):
+        raise NotImplementedError
+
+    async def updateValue(self, id, value):
         raise NotImplementedError
 
     async def delValue(self, id):
+        raise NotImplementedError
+
+    # Communication
+
+    def getAddr(self):
+        raise NotImplementedError
+
+    def getLocalAddr(self, port):
         raise NotImplementedError
 
     async def postJson(self, url, jdata, timeout):
@@ -1069,17 +1081,23 @@ class Worker(Workerable):
         """返回实例内部的配置元组 self._config。"""
         return self._config
 
-    async def getValues(self) -> dict:
-        return await StateModel.getValues()
+    async def getAggs(self) -> list:
+        return await StateModel.getAggs()
+
+    async def getValues(self, agg=None) -> dict:
+        return await StateModel.getValues(agg=agg)
 
     async def getValue(self, id: str):
         return await StateModel.getValue(id)
 
-    async def addValue(self, id: str, value) -> bool:
-        return await StateModel.addValue(id, value)
+    async def checkId(self, id: str) -> bool:
+        return await StateModel.checkId(id)
 
-    async def setValue(self, id: str, value) -> bool:
-        return await StateModel.setValue(id, value)
+    async def addValue(self, id: str, value, agg=None) -> bool:
+        return await StateModel.addValue(id, value, agg=agg)
+
+    async def updateValue(self, id: str, value) -> bool:
+        return await StateModel.updateValue(id, value)
 
     async def delValue(self, id: str) -> bool:
         return await StateModel.delValue(id)
@@ -1593,11 +1611,12 @@ class Manager(Worker): # NOQA
             self.eLog("Error: duplicated port {}".format(child_port))
             return False
 
+        if await self.checkId(child_id):
+            self.eLog("Error: duplicated id {}".format(child_id))
+            return False
+
         values = await self.getValues()
-        for key, value in values.items():
-            if key == child_id:
-                self.eLog("Error: duplicated id {}".format(child_id))
-                return False
+        for value in values.values():
             if is_config_data(value) and value.get("port") == child_port:
                 self.eLog("Error: duplicated port {}".format(child_port))
                 return False

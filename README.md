@@ -14,6 +14,8 @@ XSpawner provides the following key features:
 - **🔒 Security Enhancement**: Native support for SSL/TLS certificates to ensure secure communication.
 - **🗄️ Database Support**: The storage module supports SQLite and PostgreSQL through Tortoise ORM. The deployment backup script copies the SQLite cluster database and plugin files to the host.
 
+Each service instance has its own state table. `StateModel.getValues()` reads ungrouped records by default, `addValue()` creates a record, and `updateValue()` updates an existing record. See the [StateModel reference](xspawner/docs/TD.md#statemodel) for grouping and return values.
+
 ## Use Cases
 
 XSpawner is suitable for the following scenarios:

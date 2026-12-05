@@ -330,10 +330,9 @@ class Administrator(Manager): # NOQA
         srvseverity = data["severity"] or "info"
         additional_raw = data.get("additional") or ""
 
-        if srvname:
-            if srvname in await self.getValues():
-                put_error('Repeated server id {}!'.format(srvname))
-                return
+        if srvname and await self.checkId(srvname):
+            put_error('Repeated server id {}!'.format(srvname))
+            return
 
         if srvport:
             if is_port_used(srvport):

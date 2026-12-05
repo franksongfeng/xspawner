@@ -53,7 +53,9 @@ class DataManager(Manager):
 
     async def _save_spec(self, spec: dict) -> bool:
         try:
-            ok = await self.setValue(SPEC_KEY, spec)
+            ok = await self.updateValue(SPEC_KEY, spec)
+            if not ok:
+                ok = await self.addValue(SPEC_KEY, spec)
         except Exception as e:
             self.eLog(f"_save_spec error: {e}")
             return False
@@ -455,7 +457,7 @@ class DataManager(Manager):
                 raw = values.get(f'f{i}')
                 value[sk] = self._coerce(raw, ftype)
 
-        ok = await self.setValue(key, value)
+        ok = await self.addValue(key, value)
         toast('保存成功' if ok else '保存失败',
               color='success' if ok else 'error')
         if ok:
@@ -468,7 +470,7 @@ class DataManager(Manager):
             return
 
         old = await self.getValue(key)
-        if old is None:
+        if old is None and not await self.checkId(key):
             toast(f'键 "{key}" 不存在', color='error'); return
 
         await self._load_spec()
@@ -504,7 +506,7 @@ class DataManager(Manager):
             safe, _label, ftype, _v = fields[0]
             value = self._coerce(values.get(safe), ftype)
 
-        ok = await self.setValue(key, value)
+        ok = await self.updateValue(key, value)
         toast('更新成功' if ok else '更新失败',
               color='success' if ok else 'error')
         await self._render_home()
@@ -515,9 +517,7 @@ class DataManager(Manager):
             toast(f'"{SPEC_KEY}" 为保留键，不能删除', color='error')
             return
 
-        # 先确认键存在，避免进入弹窗后才发现读不到
-        old = await self.getValue(key)
-        if old is None:
+        if not await self.checkId(key):
             toast(f'键 "{key}" 不存在', color='error')
             return
 

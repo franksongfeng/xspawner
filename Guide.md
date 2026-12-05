@@ -55,6 +55,8 @@ XSpawner 的项目结构清晰，采用模块化设计：
 | `service.py`     | 文件 | 生成 systemd 单元并管理服务和 socket 的内部模块 |
 | `xspawner.py`    | 文件 | Web 请求处理、应用编程接口和插件基类 |
 
+服务状态通过 `StateModel` 存取。`getValues()` 默认读取未分组的键值。新增记录使用 `addValue()`，更新已有记录使用 `updateValue()`。分组、字段和返回值见 [StateModel 技术文档](xspawner/docs/TD.md#statemodel)。
+
 ------
 
 ## 四、项目信息

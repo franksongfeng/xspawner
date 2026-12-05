@@ -75,6 +75,32 @@ flowchart TD
 - 箭头表示上级启动和停止下级服务。业务插件通常位于叶节点。
 - 启用 Caddy 后，同一域名可容纳多个集群，路由 ID 为 `<cluster>-<id>`，服务入口为 `https://<host>/<cluster>/<id>/`。
 
+### StateModel
+
+每个服务实例在集群共享的 SQLite 数据库中使用独立的状态表 `t_<服务 ID>`。服务启动时先调用 `set_state_table(service_id)` 指定表名，再调用 `open_database()` 初始化数据库。
+
+| 字段 | 定义 |
+| --- | --- |
+| `id` | 最长 36 字符的字符串，是整张状态表的主键。 |
+| `agg` | 最长 36 字符的可空字符串，用于分组。同一个 `agg` 可对应多条记录。 |
+| `value` | 可空的 JSON 值，用于保存服务状态或子服务配置。 |
+
+`open_database()` 会为当前服务的旧状态表补上缺失的 `agg` 列。原有记录的 `id` 和 `value` 会保留，新增列初始为 `NULL`。通过存储模块使用 PostgreSQL 时，初始化连接需要有权限修改状态表结构。
+
+`xspawner.store.StateModel` 的以下方法均为异步类方法，调用时使用 `await`。
+
+| 方法 | 行为 |
+| --- | --- |
+| `getAggs()` | 返回整张表中去重后的 `agg` 列表。存在未分组记录时包含一个 `None`，空表返回 `[]`。 |
+| `getValues(agg=None)` | 返回匹配分组的 `{id: value}` 字典。省略 `agg` 或传入 `None` 时，只返回未分组记录。其他值按 `agg` 精确匹配。 |
+| `getValue(id)` | 按主键读取 `value`。键不存在或 `value` 为 `None` 时均返回 `None`。 |
+| `checkId(id)` | 检查主键是否存在。键存在时返回 `True`，包括 `value` 为 `None` 的记录。空 `id` 或键不存在时返回 `False`。 |
+| `addValue(id, value, agg=None)` | 新建记录。成功返回 `True`，主键已存在时返回 `False` 并保留原记录。 |
+| `updateValue(id, value)` | 更新已有记录的 `value` 并保留原 `agg`。更新成功返回 `True`，键不存在时返回 `False`。 |
+| `delValue(id)` | 按主键直接删除记录。删除成功返回 `True`，键不存在时返回 `False`。 |
+
+`Worker` 提供同名的异步实例方法，`Manager` 继承这些方法。插件可调用 `await self.getValues(agg)` 或 `await self.addValue(id, value, agg=agg)` 指定分组，通过 `await self.getAggs()` 枚举分组，通过 `await self.checkId(id)` 检查主键是否存在。子服务配置仍保存在未分组记录中。
+
 ### 启停管理
 
 #### 容器内的服务进程入口
