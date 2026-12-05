@@ -432,7 +432,7 @@ http://example.com:8000/
 
 SQLite 数据库和日志分别位于 `/data/<cluster>.db` 和 `/data/<cluster>.log`。例如，`default` 集群使用 `/data/default.db` 和 `/data/default.log`。
 
-同一集群的服务实例共享数据库文件，各自使用 `t_<服务 ID>` 状态表。升级后，每个服务在启动时会为自己的旧状态表补上缺失的 `agg` 列，原有记录的 `agg` 初始为 `NULL`，表示未分组。字段和接口见 [StateModel 技术文档](xspawner/docs/TD.md#statemodel)。
+同一集群的服务实例共享数据库文件，各自使用 `t_<服务 ID>` 状态表。升级后，每个服务在启动时会为自己的旧状态表补上缺失的 `agg` 列，原有记录的 `agg` 初始为 `NULL`，表示未分组。字段和接口见 [Store 技术文档](xspawner/docs/TD.md#store)。
 
 命名卷第一次挂载时会由镜像内容初始化插件目录。如果改成 bind mount，需要先把镜像里的 `xspawner/plugins` 复制到宿主机目录。镜像升级后，已存在的插件卷不会自动覆盖内置插件；需要更新内置插件时应备份后重建插件卷。
 

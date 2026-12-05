@@ -75,9 +75,9 @@ flowchart TD
 - 箭头表示上级启动和停止下级服务。业务插件通常位于叶节点。
 - 启用 Caddy 后，同一域名可容纳多个集群，路由 ID 为 `<cluster>-<id>`，服务入口为 `https://<host>/<cluster>/<id>/`。
 
-### StateModel
+### Store
 
-每个服务实例在集群共享的 SQLite 数据库中使用独立的状态表 `t_<服务 ID>`。服务启动时先调用 `set_state_table(service_id)` 指定表名，再调用 `open_database()` 初始化数据库。
+每个服务实例在集群共享的 SQLite 数据库中使用独立的状态表 `t_<服务 ID>`。服务启动时先调用 `set_store_table(service_id)` 指定表名，再调用 `open_database()` 初始化数据库。
 
 | 字段 | 定义 |
 | --- | --- |
@@ -87,7 +87,7 @@ flowchart TD
 
 `open_database()` 会为当前服务的旧状态表补上缺失的 `agg` 列。原有记录的 `id` 和 `value` 会保留，新增列初始为 `NULL`。通过存储模块使用 PostgreSQL 时，初始化连接需要有权限修改状态表结构。
 
-`xspawner.store.StateModel` 的以下方法均为异步类方法，调用时使用 `await`。
+`xspawner.store.Store` 的以下方法均为异步类方法，调用时使用 `await`。
 
 | 方法 | 行为 |
 | --- | --- |
@@ -99,7 +99,7 @@ flowchart TD
 | `updateValue(id, value)` | 更新已有记录的 `value` 并保留原 `agg`。更新成功返回 `True`，键不存在时返回 `False`。 |
 | `delValue(id)` | 按主键直接删除记录。删除成功返回 `True`，键不存在时返回 `False`。 |
 
-`Worker` 提供同名的异步实例方法，`Manager` 继承这些方法。插件可调用 `await self.getValues(agg)` 或 `await self.addValue(id, value, agg=agg)` 指定分组，通过 `await self.getAggs()` 枚举分组，通过 `await self.checkId(id)` 检查主键是否存在。子服务配置仍保存在未分组记录中。
+`Worker` 通过 `self._store` 引用 `Store` 模型类，并提供同名的异步实例方法。`Manager` 继承这个引用和这些方法。插件可调用 `await self.getValues(agg)` 或 `await self.addValue(id, value, agg=agg)` 指定分组，通过 `await self.getAggs()` 枚举分组，通过 `await self.checkId(id)` 检查主键是否存在。子服务配置仍保存在未分组记录中。
 
 ### 启停管理
 

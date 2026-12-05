@@ -10,7 +10,7 @@ class StoreContextTests(AsyncTestCase):
         # Worker 在单独的任务中打开数据库，请求任务随后读写。
         await convert_yielded(store.open_database("sqlite://:memory:"))
         try:
-            self.assertTrue(await store.StateModel.addValue("test_key", {"ready": True}))
-            self.assertEqual(await store.StateModel.getValue("test_key"), {"ready": True})
+            self.assertTrue(await store.Store.addValue("test_key", {"ready": True}))
+            self.assertEqual(await store.Store.getValue("test_key"), {"ready": True})
         finally:
             await store.close_database()

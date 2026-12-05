@@ -156,12 +156,12 @@ async def open_database(conn: str, mmod: Optional[str] = None):
         await get_database_connection().execute_query("PRAGMA journal_mode=WAL;")
         await get_database_connection().execute_query("PRAGMA busy_timeout=5000;")  # 可选：等待锁超时 5 秒
 
-    await _ensure_state_agg_column()
+    await _ensure_store_agg_column()
 
 
-async def _ensure_state_agg_column() -> None:
+async def _ensure_store_agg_column() -> None:
     connection = get_database_connection()
-    table = _quote_pg_ident(StateModel._meta.db_table)
+    table = _quote_pg_ident(Store._meta.db_table)
     if get_database_category() == "postgres":
         await connection.execute_query(f'ALTER TABLE {table} ADD COLUMN IF NOT EXISTS "agg" VARCHAR(36)')
         return
@@ -638,16 +638,18 @@ class TieredModel(IdentifiedModel):
 
 # 状态模型
 # 一行一个键：id 就是键（主键由 IdentifiedModel 提供）。
-# 表名在服务启动时由 set_state_table() 设为 t_<服务标识>，
+# 表名在服务启动时由 set_store_table() 设为 t_<服务标识>，
 # 因此每个服务实例在共用的 <cluster>.db 里都有自己的一张状态表。
 # value 有两种含义，按数据形状识别，不使用任何保留键：
 #   1) 服务配置行：对于 Administrator 服务，value 是子服务的配置数据，id 为子服务标识；由 Administrator 服务创建子服务时写入
 #   2) 普通状态行：对于其他服务，value 是任意 JSON 状态，id 就是状态键；由服务自己读写
-class StateModel(models.Model, metaclass=IdentifiedModel):
-    # 表名不写死：由 set_state_table() 在启动时设为 t_<服务标识>，
-    # 因此无需 Meta 类；若绕过 set_state_table() 直接使用，Tortoise 会用默认表名 statemodel。
+class Store(models.Model, metaclass=IdentifiedModel):
     agg = fields.CharField(max_length=36, null=True)
     value = fields.JSONField(null=True)                 # 状态值
+
+    class Meta:
+        # 服务启动时由 set_store_table() 改为 t_<服务标识>。
+        table = "t_store"
 
     @classmethod
     async def getAggs(cls) -> list:
@@ -748,7 +750,7 @@ class StateModel(models.Model, metaclass=IdentifiedModel):
             return False
 
 
-def set_state_table(service_id: str) -> str:
+def set_store_table(service_id: str) -> str:
     """把状态模型的表名设为 t_<service_id>（插件实例的名字）。
 
     每个服务进程启动时调用一次，必须在 Tortoise.init/generate_schemas 之前，
@@ -757,7 +759,7 @@ def set_state_table(service_id: str) -> str:
     if not service_id:
         raise ValueError("service_id must not be empty")
     table = f"t_{service_id}"
-    StateModel._meta.db_table = table
+    Store._meta.db_table = table
     return table
 
 

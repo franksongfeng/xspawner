@@ -33,6 +33,7 @@ import tempfile
 from urllib.parse import urlparse
 import ipaddress
 from asyncio import CancelledError
+from typing import Type
 
 
 # Third Libraries
@@ -55,7 +56,7 @@ from xspawner.log import Log # NOQA
 from xspawner.constants import (
     Config, LOCAL_DB_URL, LOG_FILE, PLUGIN_DIR, PLUGIN_PKG, RES_DIR_TEMP,
 )
-from xspawner.store import open_database, config_to_dict, value_to_config, is_config_data, set_state_table, StateModel #NOQA
+from xspawner.store import open_database, config_to_dict, value_to_config, is_config_data, set_store_table, Store #NOQA
 from xspawner.store import set_store_logger
 from xspawner.service import open_service, close_service, get_service_status, upgrade_service # NOQA
 from xspawner.proxy import _prefix, caddy_is_running, caddy_add_route, caddy_del_route  # NOQA
@@ -684,6 +685,7 @@ class Worker(Workerable):
     _logger = None
     _loop = None
     _config: Config = None
+    _store: Type[Store] = Store
 
     # host is external access address
     # port is internal listening port
@@ -1039,7 +1041,7 @@ class Worker(Workerable):
             connection_str = LOCAL_DB_URL
             extra_model_mod = "{}.{}".format(PLUGIN_PKG, self._config.plugin)
             # 每个服务实例用自己的状态表 t_<服务标识>，必须在建表前设定
-            set_state_table(self._config.id)
+            set_store_table(self._config.id)
             await open_database(connection_str, extra_model_mod)
             # 服务自身的配置在 self._config 中；
             # 子服务的配置由父服务（一般是 administrator）创建时写入状态表。
@@ -1082,25 +1084,25 @@ class Worker(Workerable):
         return self._config
 
     async def getAggs(self) -> list:
-        return await StateModel.getAggs()
+        return await self._store.getAggs()
 
     async def getValues(self, agg=None) -> dict:
-        return await StateModel.getValues(agg=agg)
+        return await self._store.getValues(agg=agg)
 
     async def getValue(self, id: str):
-        return await StateModel.getValue(id)
+        return await self._store.getValue(id)
 
     async def checkId(self, id: str) -> bool:
-        return await StateModel.checkId(id)
+        return await self._store.checkId(id)
 
     async def addValue(self, id: str, value, agg=None) -> bool:
-        return await StateModel.addValue(id, value, agg=agg)
+        return await self._store.addValue(id, value, agg=agg)
 
     async def updateValue(self, id: str, value) -> bool:
-        return await StateModel.updateValue(id, value)
+        return await self._store.updateValue(id, value)
 
     async def delValue(self, id: str) -> bool:
-        return await StateModel.delValue(id)
+        return await self._store.delValue(id)
 
 
     # 所有子类共享单例
