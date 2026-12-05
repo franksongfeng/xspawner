@@ -331,7 +331,7 @@ class Administrator(Manager): # NOQA
         additional_raw = data.get("additional") or ""
 
         if srvname and await self.checkId(srvname):
-            put_error('Repeated server id {}!'.format(srvname))
+            put_error('Repeated service id {}!'.format(srvname))
             return
 
         if srvport:
@@ -365,8 +365,8 @@ class Administrator(Manager): # NOQA
         pkgfname = os.path.join(PLUGIN_DIR, stem)
         srvcls = _get_plugin_class(stem)
         if not srvcls:
-            put_error('No required server class in package {}!'.format(pkgfname))
-            self.eLog('No required server class in package {}!'.format(pkgfname))
+            put_error('No required service class in package {}!'.format(pkgfname))
+            self.eLog('No required service class in package {}!'.format(pkgfname))
             return
 
         # 补充ORM模型
@@ -411,15 +411,15 @@ class Administrator(Manager): # NOQA
                 put_error("Unittest failed!")
                 if is_port_used(srvport):
                     if await self._stop_child(None, {"id": srvname}):
-                        put_warning("server {} was stopped.".format(srvname))
+                        put_warning("service {} was stopped.".format(srvname))
                         if srvapp not in ["administrator"]:
                             if await self._clean_plugin(None, {"plugin": srvapp}):
                                 put_info("Plugin {} was cleaned.".format(srvapp))
                 return
-            put_success("Server {} started successfully on port {}.".format(srvname, srvport))
+            put_success("Service {} started successfully on port {}.".format(srvname, srvport))
             self.iLog("{}::_start_service END".format(self.__class__.__name__))
         else:
-            put_error("Failed to start server {}.".format(srvname))
+            put_error("Failed to start service {}.".format(srvname))
 
 
     @UiHandler.route("/upgrade_service")
@@ -547,7 +547,7 @@ class Administrator(Manager): # NOQA
         values = await self.getValues()
         children = [k for k, v in values.items()
                     if is_config_data(v) and v.get("parent") == self._config.id]
-        def select_server(set_value):
+        def select_service(set_value):
             def set_value_and_close_popup(v):
                 set_value(v)
                 close_popup()
@@ -565,14 +565,14 @@ class Administrator(Manager): # NOQA
                     name="id",
                     type=TEXT,
                     placeholder="输入已运行的服务名称",
-                    action=("现有服务", select_server),
+                    action=("现有服务", select_service),
                     required=False
                 )
             ]
         )
 
         if not data["id"]:
-            put_error("Please input a server id")
+            put_error("Please input a service id")
             return
 
         if data["id"] == self._config.id:
@@ -581,7 +581,7 @@ class Administrator(Manager): # NOQA
 
         value = await self.getValue(data["id"])
         if not is_config_data(value):
-            put_error("Server '{}' not found".format(data["id"]))
+            put_error("Service '{}' not found".format(data["id"]))
             return
 
         srvname = data["id"]
@@ -601,22 +601,22 @@ class Administrator(Manager): # NOQA
             if isinstance(res, dict):
                 srvpid = res.get("pid") or "-"
             else:
-                put_warning("Server {} is unreachable, stop it directly.".format(srvname))
+                put_warning("Service {} is unreachable, stop it directly.".format(srvname))
         else:
-            put_warning("Server {} has no port in config, stop it directly.".format(srvname))
+            put_warning("Service {} has no port in config, stop it directly.".format(srvname))
 
-        put_info("Server <{} :{}> will be stopped.".format(srvname, srvpid))
+        put_info("Service <{} :{}> will be stopped.".format(srvname, srvpid))
         try:
             stopped = await self._stop_child(None, {"id": srvname})
         except Exception as e:
             self.eLog(f"stop child {srvname} failed: {e}")
-            put_error("Failed to stop server {}: {}".format(srvname, e))
+            put_error("Failed to stop service {}: {}".format(srvname, e))
             return
         if not stopped:
-            put_error("Failed to stop server {}".format(srvname))
+            put_error("Failed to stop service {}".format(srvname))
             return
 
-        put_success("Server <{} :{}> is stopped.".format(srvname, srvpid))
+        put_success("Service <{} :{}> is stopped.".format(srvname, srvpid))
         self.iLog("{}::_stop_service END".format(self.__class__.__name__))
 
 

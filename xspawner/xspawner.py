@@ -1908,12 +1908,12 @@ class Manager(Worker): # NOQA
                 result = runner.run(suite)
                 self.iLog("unittest result {}".format(result))
                 if result.errors or result.failures:
-                    self.eLog("unittest upon server {}={} failed.".format(data["plugin"], data["id"]))
+                    self.eLog("unittest upon service {}={} failed.".format(data["plugin"], data["id"]))
                     return False
                 else:
                     self.iLog("unittest passed.")
             else:
-                self.wLog("server <:{}> is not running.".format(data["port"]))
+                self.wLog("service <:{}> is not running.".format(data["port"]))
                 return False
         else:
             self.wLog("no unittest case.")
