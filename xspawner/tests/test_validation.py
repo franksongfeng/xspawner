@@ -11,6 +11,7 @@
 若本机缺少 pycurl（xspawner.xspawner 无法导入），方法级用例自动跳过。
 """
 
+import asyncio
 import io
 import os
 import shutil
@@ -21,6 +22,7 @@ import threading
 import unittest
 import zipfile
 from unittest import mock
+from uuid import UUID
 
 from tornado.testing import AsyncTestCase, gen_test
 
@@ -170,6 +172,7 @@ def _bare_server(config=None):
     srv = object.__new__(xs.Manager)
     srv._config = config or _make_config()
     srv._logger = _NullLogger()
+    srv._child_registration_lock = xs.tornado.locks.Lock()
     return srv
 
 
@@ -179,6 +182,7 @@ class StartChildTests(AsyncTestCase):
         super().setUp()
         self.srv = _bare_server()
         self.srv._ioloop = self.io_loop
+        self.srv.getValues = mock.AsyncMock(return_value={})
 
     def _patch_runtime(self, open_ok=True):
         return (
@@ -189,7 +193,13 @@ class StartChildTests(AsyncTestCase):
     async def _start(self, data, stored=None, post_json_return=None,
                      post_json_side_effect=None, ready_return=None,
                      add_ok=True, lookup_results=None):
-        self.srv.getValue = mock.AsyncMock(return_value=stored, side_effect=lookup_results)
+        def records(value):
+            return {"child-row": value} if value is not None else {}
+
+        self.srv.getValues = mock.AsyncMock(
+            return_value=records(stored),
+            side_effect=[records(value) for value in lookup_results] if lookup_results else None,
+        )
         self.srv.addValue = mock.AsyncMock(return_value=add_ok)
         self.srv.postJson = mock.AsyncMock(
             return_value=post_json_return,
@@ -212,11 +222,10 @@ class StartChildTests(AsyncTestCase):
     @gen_test
     async def test_invalid_id_is_rejected_before_lookup(self):
         for bad in ("../evil", "a/b", "", "管理员", "a" * 65):
-            self.srv.getValue = mock.AsyncMock()
             rt, open_mock = await self._start({"id": bad})
             self.assertFalse(rt, bad)
             open_mock.assert_not_called()
-            self.srv.getValue.assert_not_called()
+            self.srv.getValues.assert_not_called()
 
     @gen_test
     async def test_full_config_can_create_child(self):
@@ -225,12 +234,37 @@ class StartChildTests(AsyncTestCase):
         self.assertEqual(rt, {"id": "child1", "pid": 321})
         open_mock.assert_called_once()
         self.assertEqual(open_mock.call_args[0][0].id, "child1")
-        self.srv.addValue.assert_awaited_once()
+        key, value, agg = self.srv.addValue.await_args.args
+        self.assertEqual(UUID(key).version, 4)
+        self.assertEqual(value, data)
+        self.assertEqual(agg, "Children")
+        self.srv.getValues.assert_awaited_with(agg="Children")
+
+    @gen_test
+    async def test_concurrent_registration_reuses_one_uuid(self):
+        data = _make_config(id="child1", port=8101, parent="admin")._asdict()
+        records = {}
+
+        async def add_value(key, value, agg):
+            await asyncio.sleep(0)
+            records[key] = value
+            return True
+
+        self.srv.getValues.side_effect = lambda *, agg: records.copy()
+        self.srv.addValue = mock.AsyncMock(side_effect=add_value)
+        first, second = await asyncio.gather(
+            self.srv._register_child(data, accept_existing=True),
+            self.srv._register_child(data, accept_existing=True),
+        )
+        self.assertEqual(first, second)
+        self.assertEqual(records, {first: data})
+        self.assertEqual(UUID(first).version, 4)
+        self.srv.addValue.assert_awaited_once_with(first, data, "Children")
 
     @gen_test
     async def test_event_loop_runs_while_opening_service(self):
         data = _make_config(id="child1", port=8101, parent="admin")._asdict()
-        self.srv.getValue = mock.AsyncMock(return_value=data)
+        self.srv.getValues.return_value = {"child-row": data}
         self.srv._wait_http_ready = mock.AsyncMock(return_value={"pid": 321})
         self.srv.postJson = mock.AsyncMock(return_value=[])
         callback_ran = threading.Event()
@@ -249,7 +283,7 @@ class StartChildTests(AsyncTestCase):
         for registered in (None, dict(data, port=8102), data):
             with self.subTest(registered=registered):
                 result, _ = await self._start(
-                    data, add_ok=False, lookup_results=[None, registered])
+                    data, add_ok=False, lookup_results=[None, None, registered])
                 if registered == data:
                     self.assertEqual(result, {"id": "child1", "pid": 321})
                 else:
@@ -320,7 +354,6 @@ class StartChildTests(AsyncTestCase):
     @gen_test
     async def test_waits_with_ready_timeout(self):
         data = _make_config(id="child8", port=8108)._asdict()
-        self.srv.getValue = mock.AsyncMock(return_value=None)
         self.srv.addValue = mock.AsyncMock(return_value=True)
         self.srv.postJson = mock.AsyncMock(return_value=None)
         ready = mock.AsyncMock(return_value={"id": "child8", "pid": 321})
@@ -335,10 +368,23 @@ class StartChildTests(AsyncTestCase):
 
     @gen_test
     async def test_stop_child_rejects_invalid_id(self):
-        self.srv.getValue = mock.AsyncMock()
         rt = await self.srv._stop_child(None, {"id": "../evil"})
         self.assertFalse(rt)
-        self.srv.getValue.assert_not_called()
+        self.srv.getValues.assert_not_called()
+
+    @gen_test
+    async def test_stop_child_deletes_uuid_key(self):
+        value = _make_config(id="child", port=8102, parent="admin")._asdict()
+        key = "805daa86-9e37-4cb9-8280-684a00cc1c13"
+        self.srv.getValues.return_value = {key: value}
+        self.srv.postJson = mock.AsyncMock(return_value=[])
+        self.srv.delValue = mock.AsyncMock(return_value=True)
+        with mock.patch.object(xs, "close_service", return_value=True) as close, \
+                mock.patch.object(xs, "get_service_status", return_value={}):
+            result = await self.srv._stop_child(None, {"id": "child"})
+        self.assertEqual(result["id"], "child")
+        close.assert_called_once_with("child")
+        self.srv.delValue.assert_awaited_once_with(key)
 
 
 @unittest.skipIf(xs is None, SKIP_REASON)
@@ -347,7 +393,6 @@ class DeployChildValidationTests(AsyncTestCase):
         super().setUp()
         self.srv = _bare_server()
         self.srv._install_plugin = mock.AsyncMock(return_value=True)
-        self.srv.checkId = mock.AsyncMock(return_value=False)
         self.srv.getValues = mock.AsyncMock(return_value={})
         self.srv.addValue = mock.AsyncMock(return_value=True)
         self.srv.delValue = mock.AsyncMock(return_value=True)
@@ -374,13 +419,14 @@ class DeployChildValidationTests(AsyncTestCase):
         self.srv._install_plugin.assert_not_called()
 
     @gen_test
-    async def test_rejects_existing_id_before_listing_ungrouped_records(self):
-        self.srv.checkId.return_value = True
+    async def test_rejects_existing_logical_id_from_children_group(self):
+        self.srv.getValues.return_value = {
+            "child-row": _make_config(id="child", parent="admin")._asdict(),
+        }
         rt = await self.srv._deploy_child(
             None, b"x=1", "ok.py", {"id": "child", "port": "9000"})
         self.assertFalse(rt)
-        self.srv.checkId.assert_awaited_once_with("child")
-        self.srv.getValues.assert_not_awaited()
+        self.srv.getValues.assert_awaited_once_with(agg="Children")
         self.srv._install_plugin.assert_not_awaited()
 
     @gen_test
@@ -389,7 +435,7 @@ class DeployChildValidationTests(AsyncTestCase):
         rt = await self.srv._deploy_child(
             None, b"x=1", "ok.py", {"id": "child", "port": "9000"})
         self.assertFalse(rt)
-        self.srv.delValue.assert_awaited_once_with("child")
+        self.srv.delValue.assert_awaited_once_with(self.srv.addValue.await_args.args[0])
 
     @gen_test
     async def test_dependency_failure_prevents_registration_and_start(self):
@@ -409,7 +455,7 @@ class DeployChildValidationTests(AsyncTestCase):
         rt = await self.srv._deploy_child(
             None, b"x=1", "ok.py", {"id": "child", "port": "9000"})
         self.assertFalse(rt)
-        self.srv.delValue.assert_awaited_once_with("child")
+        self.srv.delValue.assert_awaited_once_with(self.srv.addValue.await_args.args[0])
 
     @gen_test
     async def test_no_cleanup_on_success(self):

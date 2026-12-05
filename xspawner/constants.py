@@ -12,6 +12,7 @@ PLUGIN_DIR = f"{SOFTWARE_ID}/plugins"
 RES_DIR_TEMP = PLUGIN_DIR + "/{}/static"
 PYTHON_MIME_TYPE = "text/x-python"
 ZIP_MIME_TYPE = "application/zip"
+CHILDREN_AGG = "Children"
 
 # 运行数据目录：数据库、日志、备份等可变文件都放这里。
 # 容器部署时用 XSPAWNER_DATA_DIR=/data 挂载持久化卷；

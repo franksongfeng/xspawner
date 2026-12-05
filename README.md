@@ -14,7 +14,7 @@ XSpawner provides the following key features:
 - **🔒 Security Enhancement**: Native support for SSL/TLS certificates to ensure secure communication.
 - **🗄️ Database Support**: The storage module supports SQLite and PostgreSQL through Tortoise ORM. The deployment backup script copies the SQLite cluster database and plugin files to the host.
 
-Each service instance has its own store table. `Store.getValues()` reads ungrouped records by default, `addValue()` creates a record, and `updateValue()` updates an existing record. See the [Store reference](xspawner/docs/TD.md#store) for grouping and return values.
+Each service instance has its own store table. `Store.getValues()` reads ungrouped records by default, `addValue()` creates a record, and `updateValue()` updates an existing record. Child configurations use UUID keys in the `Children` group and can be listed with `getValues(agg="Children")`. See the [Store reference](xspawner/docs/TD.md#store) for grouping and return values.
 
 ## Use Cases
 
@@ -30,7 +30,7 @@ XSpawner is suitable for the following scenarios:
 
 The repository includes one generic Dockerfile for **administrator service clusters**. A cluster is one root administrator plus all services it manages, and runs in a single container. The image is built once and reused by every cluster; the domain/IP, ports and cluster id are passed as runtime environment variables. Docker Compose is not required.
 
-The image uses the Ubuntu 20.04 base system and Ubuntu's default Python 3.8.
+The default build uses Ubuntu 20.04 and Python 3.8. Set `UBUNTU_VERSION=24.04` to build with Ubuntu 24.04 and Python 3.12.
 
 ```bash
 chmod +x deploy/*.sh

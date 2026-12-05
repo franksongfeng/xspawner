@@ -75,7 +75,7 @@ class ProxyTests(AsyncHTTPTestCase):
         with mock.patch("xspawner.xspawner.Log"), \
                 mock.patch("xspawner.xspawner.set_store_logger"), \
                 mock.patch("xspawner.xspawner.tornado.httpserver.HTTPServer") as server:
-            Worker(_make_config())
+            self.worker = Worker(_make_config())
         app = server.call_args.args[0]
         app.add_handlers(r".*", [
             (r"/upstream", Upstream),
@@ -89,10 +89,12 @@ class ProxyTests(AsyncHTTPTestCase):
 
     def setUp(self):
         super().setUp()
-        config = _make_config(id="child", port=self.get_http_port())
-        server = mock.Mock()
-        server.getValue = mock.AsyncMock(return_value=config._asdict())
-        patcher = mock.patch.object(Worker, "getInstance", return_value=server)
+        config = _make_config(id="child", parent="admin", port=self.get_http_port())
+        self.child_config = config._asdict()
+        self.worker.getValues = mock.AsyncMock(return_value={
+            "57a809ad-e3ff-4ec2-95c8-c79c18156043": self.child_config,
+        })
+        patcher = mock.patch.object(Worker, "getInstance", return_value=self.worker)
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -116,7 +118,7 @@ class ProxyTests(AsyncHTTPTestCase):
     def test_unreachable_upstream_returns_bad_gateway(self):
         with socket.socket() as upstream:
             upstream.bind(("127.0.0.1", 0))
-            Worker.getInstance().getValue.return_value["port"] = upstream.getsockname()[1]
+            self.child_config["port"] = upstream.getsockname()[1]
             response = self.fetch("/children/child/upstream")
         self.assertEqual(response.code, 502)
 
@@ -175,7 +177,7 @@ class ProxyTests(AsyncHTTPTestCase):
         upstream = CloseDelimitedUpstream()
         sock, port = bind_unused_port()
         upstream.add_socket(sock)
-        Worker.getInstance().getValue.return_value["port"] = port
+        self.child_config["port"] = port
         received = Queue()
         response = self.http_client.fetch(HTTPRequest(
             self.get_url("/children/child/events"), streaming_callback=received.put_nowait,

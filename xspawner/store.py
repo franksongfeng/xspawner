@@ -16,7 +16,6 @@ from contextlib import asynccontextmanager
 
 import asyncpg
 from tornado.ioloop import IOLoop
-from tortoise.exceptions import OperationalError
 from tortoise.transactions import in_transaction
 from tortoise import Tortoise, fields, models
 from urllib.parse import quote_plus, unquote_plus
@@ -152,29 +151,6 @@ async def open_database(conn: str, plugin_module: Optional[str] = None):
     if get_database_category() == "sqlite":
         await get_database_connection().execute_query("PRAGMA journal_mode=WAL;")
         await get_database_connection().execute_query("PRAGMA busy_timeout=5000;")  # 可选：等待锁超时 5 秒
-
-    await _ensure_store_agg_column()
-
-
-async def _ensure_store_agg_column() -> None:
-    connection = get_database_connection()
-    table = _quote_pg_ident(Store._meta.db_table)
-    if get_database_category() == "postgres":
-        await connection.execute_query(f'ALTER TABLE {table} ADD COLUMN IF NOT EXISTS "agg" VARCHAR(36)')
-        return
-
-    table_info = f"PRAGMA table_info({table})"
-    columns = await connection.execute_query_dict(table_info)
-    if any(column["name"] == "agg" for column in columns):
-        return
-
-    try:
-        await connection.execute_query(f'ALTER TABLE {table} ADD COLUMN "agg" VARCHAR(36)')
-    except OperationalError:
-        # 另一个进程可能已在检查后添加了该列。
-        columns = await connection.execute_query_dict(table_info)
-        if not any(column["name"] == "agg" for column in columns):
-            raise
 
 
 def get_database_connection():
@@ -637,9 +613,8 @@ class TieredModel(IdentifiedModel):
 # 一行一个键：id 就是键（主键由 IdentifiedModel 提供）。
 # 表名在服务启动时由 set_store_table() 设为 t_<服务标识>，
 # 因此每个服务实例在共用的 <cluster>.db 里都有自己的一张状态表。
-# value 有两种含义，按数据形状识别，不使用任何保留键：
-#   1) 服务配置行：对于 Administrator 服务，value 是子服务的配置数据，id 为子服务标识；由 Administrator 服务创建子服务时写入
-#   2) 普通状态行：对于其他服务，value 是任意 JSON 状态，id 就是状态键；由服务自己读写
+# 子服务配置使用 Children 分组和 UUID 主键，逻辑服务 ID 保存在 value.id。
+# 普通状态的主键和分组由使用该表的服务指定。
 class Store(models.Model, metaclass=IdentifiedModel):
     agg = fields.CharField(max_length=36, null=True)
     value = fields.JSONField(null=True)                 # 状态值

@@ -109,7 +109,7 @@ class Administrator(Manager): # NOQA
             # 主服务：内存里已有
             data = self._config._asdict()
         else:
-            value = await self.getValue(srv_id)
+            value = await self.getChildConfig(srv_id)
             if not is_config_data(value):
                 toast(f'服务 {srv_id} 不存在', color='error')
                 return
@@ -173,9 +173,7 @@ class Administrator(Manager): # NOQA
 
         # 子服务信息并发查询：某个子服务已停止/失联时只影响它自己那行，
         # 避免首页在渲染表格前被一个死服务阻塞。
-        values = await self.getValues()
-        children = [k for k, v in values.items()
-                    if is_config_data(v) and v.get("parent") == self._config.id]
+        children = await self.getChildConfigs()
 
         async def _child_row(child_id, value):
             child_addr = self.getLocalAddr(value.get("port"))
@@ -199,7 +197,7 @@ class Administrator(Manager): # NOQA
 
         if children:
             rows.extend(await tornado.gen.multi([
-                _child_row(cid, values.get(cid)) for cid in children
+                _child_row(cid, value) for cid, value in children.items()
             ]))
 
         # ---- 构造表格 ----
@@ -330,7 +328,7 @@ class Administrator(Manager): # NOQA
         srvseverity = data["severity"] or "info"
         additional_raw = data.get("additional") or ""
 
-        if srvname and await self.checkId(srvname):
+        if srvname and await self.getChildConfig(srvname):
             put_error('Repeated service id {}!'.format(srvname))
             return
 
@@ -430,10 +428,7 @@ class Administrator(Manager): # NOQA
         set_env(title="更新服务", output_animation=False)
         put_html(f'<style>{CSS}</style>')
 
-        values = await self.getValues()
-        children = sorted(
-            k for k, v in values.items()
-            if is_config_data(v) and v.get("parent") == self._config.id)
+        children = sorted(await self.getChildConfigs())
         if not children:
             put_info("当前没有已登记的子服务可更新。")
             put_link("返回首页", url="{}/".format(self.getAddr()))
@@ -477,7 +472,7 @@ class Administrator(Manager): # NOQA
         if not source:
             put_error("请上传插件源码")
             return
-        value = await self.getValue(srv_id)
+        value = await self.getChildConfig(srv_id)
         if not is_config_data(value):
             put_error("服务 {} 的登记信息不存在".format(srv_id))
             return
@@ -544,9 +539,7 @@ class Administrator(Manager): # NOQA
     @config(theme="yeti")
     async def _stop_service(self):
 
-        values = await self.getValues()
-        children = [k for k, v in values.items()
-                    if is_config_data(v) and v.get("parent") == self._config.id]
+        children = list(await self.getChildConfigs())
         def select_service(set_value):
             def set_value_and_close_popup(v):
                 set_value(v)
@@ -579,7 +572,7 @@ class Administrator(Manager): # NOQA
             put_error("Cannot stop the current service itself")
             return
 
-        value = await self.getValue(data["id"])
+        value = await self.getChildConfig(data["id"])
         if not is_config_data(value):
             put_error("Service '{}' not found".format(data["id"]))
             return

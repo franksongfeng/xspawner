@@ -26,6 +26,7 @@ else:
     XS_IMPORT_ERROR = None
 
 SKIP_REASON = "administrator 无法导入: {}".format(XS_IMPORT_ERROR)
+CHILD_KEY = "9876f2ee-b828-43d9-849a-e68e2335a2d2"
 
 
 class _NullLogger:
@@ -77,7 +78,7 @@ class ChildReaperTests(AsyncTestCase):
 
         polled = Event()
 
-        async def get_values():
+        async def get_values(*, agg):
             polled.set()
             return {}
 
@@ -86,13 +87,13 @@ class ChildReaperTests(AsyncTestCase):
         controller.start(time.monotonic() - xs.CHILD_REAP_INTERVAL)
         try:
             await gen.with_timeout(timedelta(seconds=1), polled.wait())
-            self.srv.getValues.assert_awaited_once()
+            self.srv.getValues.assert_awaited_once_with(agg="Children")
         finally:
             await controller.stop()
 
     @gen_test
     async def test_dead_child_removed_after_threshold(self):
-        self.srv.getValues.return_value = {"child1": self._child()}
+        self.srv.getValues.return_value = {CHILD_KEY: self._child()}
         self.srv.postJson.side_effect = Exception("down")
         with mock.patch.object(xs, "close_service", return_value=True) as close:
             for _ in range(xs.CHILD_DEAD_THRESHOLD - 1):
@@ -100,12 +101,12 @@ class ChildReaperTests(AsyncTestCase):
             self.srv.delValue.assert_not_awaited()
 
             await self.srv._reap_dead_children()
-            self.srv.delValue.assert_awaited_once_with("child1")
+            self.srv.delValue.assert_awaited_once_with(CHILD_KEY)
             close.assert_called_once_with("child1")
 
     @gen_test
     async def test_failed_cleanup_preserves_registration_for_next_poll(self):
-        self.srv.getValues.return_value = {"child1": self._child()}
+        self.srv.getValues.return_value = {CHILD_KEY: self._child()}
         self.srv.postJson.side_effect = OSError("unreachable")
         with mock.patch.object(xs, "close_service",
                                side_effect=[False, OSError("systemd unavailable"), True]) as close:
@@ -114,13 +115,13 @@ class ChildReaperTests(AsyncTestCase):
             self.srv.delValue.assert_not_awaited()
 
             await self.srv._reap_dead_children()
-            self.srv.delValue.assert_awaited_once_with("child1")
+            self.srv.delValue.assert_awaited_once_with(CHILD_KEY)
             self.assertEqual(close.call_count, 3)
             self.assertNotIn("child1", self.srv._child_failures)
 
     @gen_test
     async def test_alive_child_kept(self):
-        self.srv.getValues.return_value = {"child1": self._child()}
+        self.srv.getValues.return_value = {CHILD_KEY: self._child()}
         for _ in range(xs.CHILD_DEAD_THRESHOLD + 2):
             await self.srv._reap_dead_children()
         self.srv.delValue.assert_not_awaited()
@@ -128,7 +129,7 @@ class ChildReaperTests(AsyncTestCase):
 
     @gen_test
     async def test_failure_counter_resets_after_success(self):
-        self.srv.getValues.return_value = {"child1": self._child()}
+        self.srv.getValues.return_value = {CHILD_KEY: self._child()}
         self.srv.postJson.side_effect = Exception("down")
         await self.srv._reap_dead_children()
         await self.srv._reap_dead_children()
@@ -151,12 +152,12 @@ class ChildReaperTests(AsyncTestCase):
 
     @gen_test
     async def test_child_without_port_is_removed(self):
-        self.srv.getValues.return_value = {"noport": self._child("noport", port=0)}
+        self.srv.getValues.return_value = {CHILD_KEY: self._child("noport", port=0)}
         with mock.patch.object(xs, "close_service", return_value=True):
             for _ in range(xs.CHILD_DEAD_THRESHOLD):
                 await self.srv._reap_dead_children()
         self.srv.postJson.assert_not_awaited()
-        self.srv.delValue.assert_awaited_once_with("noport")
+        self.srv.delValue.assert_awaited_once_with(CHILD_KEY)
 
     @gen_test
     async def test_reaping_guard(self):

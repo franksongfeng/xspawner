@@ -77,7 +77,7 @@ flowchart TD
 
 ### 子服务代理
 
-`Worker.__init__` 注册 `/children/<child-id>/` 及其子路径。代理在当前服务的 Store 中查找目标 ID，从登记的服务配置读取端口，再连接本机 `127.0.0.1`。目标配置同时启用 `ssl` 并提供 `certfile` 和 `keyfile` 时，代理通过 TLS 连接子服务。
+`Worker.__init__` 注册 `/children/<child-id>/` 及其子路径。代理在当前服务 Store 的 `Children` 分组内按 `value.id` 查找目标，从登记的服务配置读取端口，再连接本机 `127.0.0.1`。目标配置同时启用 `ssl` 并提供 `certfile` 和 `keyfile` 时，代理通过 TLS 连接子服务。
 
 | 访问方式 | 子服务 `demo` 的 `/ping` 示例 |
 | --- | --- |
@@ -99,8 +99,6 @@ flowchart TD
 | `agg` | 最长 36 字符的可空字符串，用于分组。同一个 `agg` 可对应多条记录。 |
 | `value` | 可空的 JSON 值，用于保存服务状态或子服务配置。 |
 
-`open_database()` 会为当前服务的旧状态表补上缺失的 `agg` 列。原有记录的 `id` 和 `value` 会保留，新增列初始为 `NULL`。通过存储模块使用 PostgreSQL 时，初始化连接需要有权限修改状态表结构。
-
 `xspawner.store.Store` 的以下方法均为异步类方法，调用时使用 `await`。
 
 | 方法 | 行为 |
@@ -113,7 +111,9 @@ flowchart TD
 | `updateValue(id, value)` | 更新已有记录的 `value` 并保留原 `agg`。更新成功返回 `True`，键不存在时返回 `False`。 |
 | `delValue(id)` | 按主键直接删除记录。删除成功返回 `True`，键不存在时返回 `False`。 |
 
-`Worker` 通过 `self._store` 引用 `Store` 模型类，并提供同名的异步实例方法。`Manager` 继承这个引用和这些方法。插件可调用 `await self.getValues(agg)` 或 `await self.addValue(id, value, agg=agg)` 指定分组，通过 `await self.getAggs()` 枚举分组，通过 `await self.checkId(id)` 检查主键是否存在。子服务配置仍保存在未分组记录中。
+`Worker` 通过 `self._store` 引用 `Store` 模型类，并提供同名的异步实例方法。`Manager` 继承这个引用和这些方法。插件可调用 `await self.getValues(agg)` 或 `await self.addValue(id, value, agg=agg)` 指定分组，通过 `await self.getAggs()` 枚举分组，通过 `await self.checkId(id)` 检查主键是否存在。
+
+父服务用 `await self.addValue(str(uuid.uuid4()), child_config, "Children")` 登记子服务，其中 `child_config` 是配置字典，逻辑服务 ID 保存在 `child_config["id"]`。用 `await self.getValues(agg="Children")` 获取 `{UUID 字符串: 配置字典}`。按逻辑 ID 访问时，可用 `await self.getChildConfig(child_id)` 或 `await self.getChildConfigs()`，后者返回以逻辑服务 ID 为键的字典。
 
 ### 启停管理
 
@@ -128,6 +128,8 @@ XSPAWNER_CLUSTER=default /opt/venv/bin/python -u -m xspawner --id admin --plugin
 #### 服务管理
 
 每个集群运行在独立容器内。容器内由 systemd 管理服务，实例对应的单元名为 `<cluster>-<id>.service` 和 `<cluster>-<id>.socket`。
+
+`POST /get_children` 返回当前服务登记的子服务逻辑 ID。启动已登记的子服务可调用 `POST /start_child`，请求体为 `{"id": "<child-id>"}`。创建尚未登记的子服务时，向该接口提交包含当前 `Config` 全部字段的请求体。
 
 | 操作 | 命令 |
 | --- | --- |
