@@ -338,6 +338,8 @@ sudo systemctl restart docker
 
 根 Administrator 的默认实例 ID 是 `admin`。使用 `https://example.com/cluster1/admin/` 和 `https://example.com/cluster2/admin/` 分别访问。省略末尾斜杠时，Caddy 会重定向到带斜杠的地址。也可以使用 `XSPAWNER_ID` 指定根实例 ID。
 
+例如，`cluster1` 内已登记的子服务 `demo` 可通过父服务的内置代理访问 `https://example.com/cluster1/admin/children/demo/`。子服务在 Caddy 注册的独立入口为 `https://example.com/cluster1/demo/`。前一个地址由 Caddy 转发到父服务，再由父服务转发到子服务。
+
 | 资源 | 命名 |
 |---|---|
 | 镜像 | `xspawner:latest`（共享） |
@@ -369,6 +371,8 @@ XSPAWNER_SSL=false ./deploy/cluster.sh default example.com 8000
 ```
 http://example.com:8000/
 ```
+
+通过同一个端口也可访问已登记的子服务。例如，`http://example.com:8000/children/demo/ping` 转发到子服务 `demo` 的 `/ping`。同一入口支持 HTTP、SSE 和 WebSocket。详见 [子服务代理](xspawner/docs/TD.md#子服务代理)。
 
 适合内网、端口映射或前面已有负载均衡/反向代理的场景。切换为 `false` 前，可先用 `./deploy/remove.sh <cluster>` 移除旧容器及其站点关联，原数据卷和插件卷可用于重新部署。
 

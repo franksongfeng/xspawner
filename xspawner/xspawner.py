@@ -30,9 +30,10 @@ import unittest
 import shutil
 import io
 import tempfile
-from urllib.parse import urlparse
+import re
+from urllib.parse import quote, urlparse
 import ipaddress
-from asyncio import CancelledError
+from asyncio import CancelledError, create_task
 from typing import Type
 
 
@@ -47,8 +48,10 @@ import tornado.escape
 import tornado.locks
 import tornado.httpserver
 import tornado.httpclient
+import tornado.http1connection
 import tornado.httputil
 import tornado.tcpclient
+import tornado.websocket
 import pywebio.platform.tornado
 
 # Self Libraries
@@ -477,70 +480,255 @@ class UiHandler:
         return decorator
 
 
-# ProxyHandler 可注册为 (r"/default/([^/]+)/?(.*)", ProxyHandler)，按需替换集群前缀。
-# 注意： ProxyHandler 只能处理普通 HTTP 请求, 不适合 SSE /WebSocket 类长连接端点, 
-# 此类长连接页面要么直接访问，要么让真正的反向代理（Caddy/Nginx）做透明转发。
+def _proxy_headers(headers, *excluded):
+    blocked = {
+        "connection", "keep-alive", "proxy-connection", "proxy-authenticate",
+        "proxy-authorization", "te", "trailer", "transfer-encoding", "upgrade",
+        *excluded,
+    }
+    blocked.update(token.strip().lower() for token in headers.get("Connection", "").split(","))
+    forwarded = tornado.httputil.HTTPHeaders()
+    for name, value in headers.get_all():
+        if name.lower() not in blocked:
+            forwarded.add(name, value)
+    return forwarded
 
-class ProxyHandler(tornado.web.RequestHandler):
+
+class _ProxyResponse(tornado.httputil.HTTPMessageDelegate):
+    def __init__(self, handler, connection):
+        self.handler = handler
+        self.connection = connection
+        self.started = False
+        self.committed = False
+        self.complete = False
+        self.interrupted = False
+
+    async def headers_received(self, start_line, headers):
+        code = start_line.code
+        if code < 200:
+            if code == 101:
+                raise tornado.httputil.HTTPInputError("Unexpected protocol upgrade")
+            return
+
+        self.started = True
+        self.handler.set_status(code, reason=start_line.reason)
+        forwarded = _proxy_headers(headers, "content-length")
+        for name in forwarded:
+            self.handler.clear_header(name)
+        for name, value in forwarded.get_all():
+            self.handler.add_header(name, value)
+        length = headers.get("Content-Length", "")
+        if "Transfer-Encoding" not in headers and length.isascii() and length.isdecimal():
+            self.handler.set_header("Content-Length", length)
+
+        if headers.get("Content-Type", "").partition(";")[0].strip().lower() == "text/event-stream":
+            self.committed = True
+            await self.handler.flush()
+
+        if (self.handler.request.method != "HEAD" and code not in (204, 304)
+                and "Content-Length" not in headers and "Transfer-Encoding" not in headers):
+            # HTTP1Connection 会缓冲以 EOF 结束的响应。直接从其流读取以保持逐块转发。
+            stream = self.connection.detach()
+            while True:
+                try:
+                    chunk = await stream.read_bytes(65536, partial=True)
+                except tornado.iostream.StreamClosedError as exc:
+                    if exc.real_error is not None:
+                        raise
+                    self.finish()
+                    break
+                await self.data_received(chunk)
+
+    async def data_received(self, chunk):
+        if chunk:
+            self.committed = True
+            self.handler.write(chunk)
+            await self.handler.flush()
+
+    def finish(self):
+        self.complete = self.started and not self.interrupted
+
+    def on_connection_close(self):
+        self.interrupted = True
+
+
+class ProxyHandler(tornado.websocket.WebSocketHandler):
     SUPPORTED_METHODS = ("GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS")
 
-    async def _proxy(self, method):
-        gInstance = Worker.getInstance()
-        gInstance.iLog(f"ProxyHandler._proxy BEG {method} {self.path_args} use_caddy={gInstance.use_caddy()}")
-        srv_id = self.path_args[0]
-        rest = self.path_args[1] or ""
-        value = await gInstance.getValue(srv_id)
-        if not is_config_data(value):
-            self.set_status(404)
-            self.write("Not Found Config of {srv_id}")
-            return
-        scheme = self.request.protocol
-        upstream = "{}://127.0.0.1:{}/{}".format(scheme, value.get("port"), rest)
-        if self.request.query:
-            upstream += "?" + self.request.query
-        headers = {k: v for k, v in self.request.headers.items()
-                   if k.lower() not in ("host", "content-length")}
+    def initialize(self):
+        self._http_stream = None
+        self._upstream_ws = None
+        self._ws_reader = None
+        self._downstream_closed = False
+
+    def _upstream_target(self, rest):
+        # Tornado 已解码路由参数。取原始路径的对应后缀，保留 %2F 等转义。
+        path = quote(self.request.path, safe="/%:@!$&'()*+,;=-._~")
+        if rest:
+            positions = list(re.finditer(r"%[0-9a-fA-F]{2}|.", path))
+            path = path[positions[-len(rest.encode("utf-8"))].start():]
+        else:
+            path = ""
+        return "/" + path + (("?" + self.request.query) if self.request.query else "")
+
+    def _forward_headers(self, *excluded):
+        headers = _proxy_headers(self.request.headers, "content-length", "expect", *excluded)
         headers["X-Forwarded-For"] = self.request.remote_ip
         headers["X-Forwarded-Proto"] = self.request.protocol
         headers["X-Forwarded-Host"] = self.request.host
-        try:
-            resp = await tornado.httpclient.AsyncHTTPClient().fetch(
-                upstream, method=method, headers=headers,
-                body=(self.request.body if method in ("POST", "PUT", "PATCH")
-                      else self.request.body or None),
-                follow_redirects=False, raise_error=False,
-                validate_cert=False, request_timeout=60)
-        except Exception as e:
-            gInstance.eLog("proxy {} {} failed: {}".format(method, srv_id, e))
-            self.set_status(502)
-            self.write("Bad Gateway")
-            return
-        self.set_status(resp.code)
-        for k, v in resp.headers.items():
-            if k.lower() in ("content-length", "transfer-encoding", "connection", "set-cookie"):
-                continue
-            self.set_header(k, v)
-        for cookie in resp.headers.get_list("Set-Cookie"):
-            self.add_header("Set-Cookie", cookie)
-        if resp.body:
-            self.write(resp.body)
-        self.finish()
-        gInstance.iLog("ProxyHandler._proxy END")
+        return headers
 
-    async def get(self, srv_id, rest):
-        await self._proxy("GET")
-    async def post(self, srv_id, rest):
-        await self._proxy("POST")
-    async def put(self, srv_id, rest):
-        await self._proxy("PUT")
-    async def delete(self, srv_id, rest):
-        await self._proxy("DELETE")
-    async def patch(self, srv_id, rest):
-        await self._proxy("PATCH")
-    async def head(self, srv_id, rest):
-        await self._proxy("HEAD")
-    async def options(self, srv_id, rest):
-        await self._proxy("OPTIONS")
+    async def _proxy(self, srv_id, rest):
+        headers = self.request.headers
+        websocket = self.request.method == "GET" and headers.get("Upgrade", "").lower() == "websocket"
+        if websocket:
+            connection_tokens = {token.strip().lower() for token in headers.get("Connection", "").split(",")}
+            if ("upgrade" not in connection_tokens
+                    or headers.get("Sec-WebSocket-Version") not in ("7", "8", "13")
+                    or not headers.get("Sec-WebSocket-Key")):
+                await super().get(srv_id, rest)
+                return
+
+        worker = Worker.getInstance()
+        value = await worker.getValue(srv_id)
+        if self._downstream_closed:
+            self._auto_finish = False
+            return
+        if not is_config_data(value):
+            raise tornado.web.HTTPError(404)
+        tls = bool(value["ssl"] and value["certfile"] and value["keyfile"])
+        target = self._upstream_target(rest)
+        if websocket:
+            await self._proxy_websocket(value["port"], tls, target)
+        else:
+            await self._proxy_http(worker, srv_id, value["port"], tls, target)
+
+    async def _proxy_http(self, worker, srv_id, port, tls, target):
+        client = tornado.tcpclient.TCPClient()
+        response = None
+        try:
+            tls_options = None
+            if tls:
+                tls_options = ssl.create_default_context()
+                tls_options.check_hostname = False
+                tls_options.verify_mode = ssl.CERT_NONE
+            self._http_stream = await client.connect(
+                "127.0.0.1", port, ssl_options=tls_options, timeout=60,
+            )
+            if self._downstream_closed:
+                return
+            params = tornado.http1connection.HTTP1ConnectionParameters(
+                header_timeout=60, max_body_size=sys.maxsize,
+            )
+            connection = tornado.http1connection.HTTP1Connection(
+                self._http_stream, is_client=True, params=params,
+            )
+            headers = self._forward_headers("host")
+            headers["Host"] = f"127.0.0.1:{port}"
+            headers["Connection"] = "close"
+            body = self.request.body
+            method = self.request.method
+            if body or method in ("POST", "PUT", "PATCH"):
+                headers["Content-Length"] = str(len(body))
+            await connection.write_headers(
+                tornado.httputil.RequestStartLine(method, target, "HTTP/1.1"), headers, body,
+            )
+            connection.finish()
+            response = _ProxyResponse(self, connection)
+            await connection.read_response(response)
+            if self._downstream_closed:
+                return
+            if not response.complete:
+                raise tornado.httputil.HTTPInputError("Incomplete upstream response")
+            await self.finish()
+        except Exception as exc:
+            if self._downstream_closed:
+                return
+            worker.eLog(f"proxy {self.request.method} {srv_id} failed: {exc}")
+            if response and response.committed:
+                self._auto_finish = False
+                self.request.connection.close()
+            else:
+                raise tornado.web.HTTPError(502) from exc
+        finally:
+            if self._http_stream:
+                self._http_stream.close()
+            client.close()
+
+    async def _proxy_websocket(self, port, tls, target):
+        headers = self._forward_headers(
+            "sec-websocket-key", "sec-websocket-version",
+            "sec-websocket-extensions", "sec-websocket-protocol",
+        )
+        # 保留外部 Host 和 Origin，由上游应用执行其原有的来源校验。
+        headers["Host"] = self.request.host
+        protocols = [item.strip() for item in
+                     self.request.headers.get("Sec-WebSocket-Protocol", "").split(",") if item.strip()]
+        url = f"{'wss' if tls else 'ws'}://127.0.0.1:{port}{target}"
+        request = tornado.httpclient.HTTPRequest(
+            url, headers=headers, validate_cert=False, connect_timeout=10, request_timeout=10,
+        )
+        try:
+            self._upstream_ws = await tornado.websocket.websocket_connect(
+                request, subprotocols=protocols, max_message_size=self.max_message_size,
+            )
+        except Exception as exc:
+            if self._downstream_closed:
+                return
+            if isinstance(exc, tornado.httpclient.HTTPClientError) and 400 <= exc.code < 500:
+                raise tornado.web.HTTPError(exc.code) from exc
+            raise tornado.web.HTTPError(502) from exc
+        try:
+            if not self._downstream_closed:
+                if self._upstream_ws.selected_subprotocol not in [None, *protocols]:
+                    raise tornado.web.HTTPError(502)
+                for cookie in self._upstream_ws.headers.get_list("Set-Cookie"):
+                    self.add_header("Set-Cookie", cookie)
+                await super().get(*self.path_args)
+        finally:
+            self._upstream_ws.close()
+            if self._ws_reader:
+                self._ws_reader.cancel()
+                await _wait_for_task_exit(self._ws_reader)
+
+    def check_origin(self, origin):
+        return True  # 原始 Origin 和 Host 已交由上游应用校验。
+
+    def select_subprotocol(self, subprotocols):
+        return self._upstream_ws.selected_subprotocol
+
+    def open(self, srv_id, rest):
+        self._ws_reader = create_task(self._relay_websocket())
+
+    async def _relay_websocket(self):
+        try:
+            while True:
+                message = await self._upstream_ws.read_message()
+                if message is None:
+                    self.close(self._upstream_ws.close_code, self._upstream_ws.close_reason)
+                    return
+                await self.write_message(message, binary=isinstance(message, bytes))
+        except (tornado.iostream.StreamClosedError, tornado.websocket.WebSocketClosedError):
+            self.close()
+
+    async def on_message(self, message):
+        try:
+            await self._upstream_ws.write_message(message, binary=isinstance(message, bytes))
+        except (tornado.iostream.StreamClosedError, tornado.websocket.WebSocketClosedError):
+            self.close()
+
+    def on_close(self):
+        if self._upstream_ws:
+            self._upstream_ws.close(self.close_code, self.close_reason)
+
+    def on_connection_close(self):
+        self._downstream_closed = True
+        self._auto_finish = False
+        if self._http_stream:
+            self._http_stream.close()
+        super().on_connection_close()
+
+    get = post = put = delete = patch = head = options = _proxy
 
 
 async def _wait_for_task_exit(task):
@@ -733,6 +921,7 @@ class Worker(Workerable):
         handlers.extend([
             (r"/", HomePageHandler),
             (r"/static/(.*)", ResourceHandler, {"path": static_dir}),
+            (r"/children/([^/]+)/?(.*)", ProxyHandler),
             (r"/ping", PingPongHandler)
         ])
         # start http server

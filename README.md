@@ -45,6 +45,8 @@ chmod +x deploy/*.sh
 
 Cluster names match `[a-z0-9_]+`. The Caddy example exposes the administrator at `https://example.com/default/admin/`. For direct HTTP, deploy with `XSPAWNER_SSL=false` and open `http://example.com:8000/`.
 
+Each Worker can proxy requests to its registered child services through `/children/<child-id>/` on the parent URL. For example, use `http://example.com:8000/children/demo/ping` over direct HTTP or `https://example.com/default/admin/children/demo/ping` when the parent is behind Caddy. The built-in proxy supports HTTP, SSE, and WebSocket. See the [child service proxy reference](xspawner/docs/TD.md#子服务代理).
+
 The image can be distributed through your own registry instead of being rebuilt on every host:
 
 ```bash

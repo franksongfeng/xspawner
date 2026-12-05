@@ -75,6 +75,20 @@ flowchart TD
 - 箭头表示上级启动和停止下级服务。业务插件通常位于叶节点。
 - 启用 Caddy 后，同一域名可容纳多个集群，路由 ID 为 `<cluster>-<id>`，服务入口为 `https://<host>/<cluster>/<id>/`。
 
+### 子服务代理
+
+`Worker.__init__` 注册 `/children/<child-id>/` 及其子路径。代理在当前服务的 Store 中查找目标 ID，从登记的服务配置读取端口，再连接本机 `127.0.0.1`。目标配置同时启用 `ssl` 并提供 `certfile` 和 `keyfile` 时，代理通过 TLS 连接子服务。
+
+| 访问方式 | 子服务 `demo` 的 `/ping` 示例 |
+| --- | --- |
+| 通过直接监听 HTTP 的父服务 | `http://example.com:8000/children/demo/ping` |
+| 通过 Caddy 后面的父服务 | `https://example.com/default/admin/children/demo/ping` |
+| 通过 Caddy 为子服务注册的独立入口 | `https://example.com/default/demo/ping` |
+
+内置代理移除 `/children/<child-id>` 前缀，保留剩余路径和查询参数。例如，`/children/demo/items?tag=a` 转发为 `/items?tag=a`。访问子服务首页时使用 `/children/demo/`，使页面中的相对链接解析到子服务路径。子服务配置不存在时返回 `404`，无法连接上游时返回 `502`。
+
+同一条路由处理普通 HTTP、SSE 和 WebSocket。SSE 在上游连接保持打开时逐块发送。WebSocket 由子服务校验来源并协商子协议，握手成功后在两端转发文本、二进制消息和关闭码。内置 HTTP 转发受所用 Tornado 版本的 HTTP/1.x 解析能力约束，例如 Tornado 6.4 对分块扩展和尾部字段的限制。
+
 ### Store
 
 每个服务实例在集群共享的 SQLite 数据库中使用独立的状态表 `t_<服务 ID>`。服务启动时先调用 `set_store_table(service_id)` 指定表名，再调用 `open_database(conn, plugin_module=...)` 初始化数据库并注册插件的 ORM 模型。
