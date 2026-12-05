@@ -100,7 +100,7 @@ class PostAsyncTimeoutTests(AsyncTestCase):
 
     @gen_test
     async def test_post_json_passes_explicit_timeout(self):
-        srv = object.__new__(xs.Spawner)
+        srv = object.__new__(xs.Manager)
         srv._logger = _NullLogger()
         client = mock.Mock()
         client.fetch = mock.AsyncMock(return_value=_json_response())
@@ -113,7 +113,7 @@ class PostAsyncTimeoutTests(AsyncTestCase):
 
     @gen_test
     async def test_wait_http_ready_cancels_stalled_probe_before_retry(self):
-        srv = object.__new__(xs.Spawner)
+        srv = object.__new__(xs.Manager)
         stalled = xs.tornado.concurrent.Future()
         attempts = []
 
@@ -131,7 +131,7 @@ class PostAsyncTimeoutTests(AsyncTestCase):
 
     @gen_test
     async def test_wait_http_ready_skips_old_pid(self):
-        srv = object.__new__(xs.Spawner)
+        srv = object.__new__(xs.Manager)
         srv._logger = _NullLogger()
         srv.postJson = mock.AsyncMock(side_effect=[{"pid": 1}, {"pid": 2}])
         with mock.patch.object(xs, "get_service_status", return_value={}) as status, \

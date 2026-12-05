@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 # Copyright © 2025 Song Feng.
 
-"""Spawner 子服务巡检（DrvHandler 调度与连续失败清理）的测试。"""
+"""Manager 子服务巡检（DrvHandler 调度与连续失败清理）的测试。"""
 
 import time
 import unittest
@@ -46,7 +46,7 @@ def _config(**overrides):
 
 
 def _bare_server():
-    srv = object.__new__(xs.Spawner)
+    srv = object.__new__(xs.Manager)
     srv._config = _config()
     srv._logger = _NullLogger()
     srv._child_failures = {}
@@ -71,7 +71,7 @@ class ChildReaperTests(AsyncTestCase):
 
     @gen_test
     async def test_controller_schedules_inherited_reaper(self):
-        self.assertIs(admin.Administrator._reap_dead_children, xs.Spawner._reap_dead_children)
+        self.assertIs(admin.Administrator._reap_dead_children, xs.Manager._reap_dead_children)
         if xs.CHILD_REAP_INTERVAL <= 0:
             self.skipTest("子服务巡检已通过环境变量禁用")
 

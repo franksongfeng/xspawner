@@ -31,7 +31,7 @@ import tornado.ioloop
 
 from xspawner.service import get_service_status_text_async
 from xspawner.xspawner import (
-    PluginDependencyError, Spawner, UiHandler, _get_script_requirements,
+    PluginDependencyError, Manager, UiHandler, _get_script_requirements,
     _install_requirements,
 )
 from xspawner.store import is_config_data #NOQA
@@ -95,7 +95,7 @@ _esc = lambda s: html.escape(str(s), quote=True)
 # Classes
 ##############################################################################
 
-class Administrator(Spawner): # NOQA
+class Administrator(Manager): # NOQA
 
 
     # ---------------- 辅助：配置弹窗 ----------------
@@ -813,8 +813,8 @@ def _get_plugin_upload_target(source, expected_plugin=None):
     return "{}.zip".format(package)
 
 
-def _get_plugin_class(stem, class_name="Spawner"):
-    """重新导入刚安装的 <stem>/ 包，返回其中的 Spawner 类。"""
+def _get_plugin_class(stem, class_name="Manager"):
+    """重新导入刚安装的 <stem>/ 包，返回其中的 Manager 类。"""
     importlib.invalidate_caches()
     mod_name = "{}.{}".format(PLUGIN_PKG, stem)
     for name in list(sys.modules):

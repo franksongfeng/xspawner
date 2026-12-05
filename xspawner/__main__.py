@@ -27,7 +27,7 @@ if __name__ == '__main__':
 
     globals()["__version__"] = __version__
 
-    srv_cls = get_similar_cls("{}.{}".format(PLUGIN_PKG, args.plugin), 'Spawner', 1)
+    srv_cls = get_similar_cls("{}.{}".format(PLUGIN_PKG, args.plugin), 'Manager', 1)
     if srv_cls:
         cmd_args = vars(args)
         srv_cls.getInstance(config=Config(**cmd_args)).start()
