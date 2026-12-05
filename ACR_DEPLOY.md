@@ -30,7 +30,7 @@ ss -lnt 'sport = :8000'
 
 ```bash
 REGISTRY=crpi-m4bj6bz4tut6oeyx.cn-hangzhou.personal.cr.aliyuncs.com
-REMOTE_TAG=v0.7.42
+REMOTE_TAG=latest
 LOCAL_IMAGE=xspawner:latest
 
 read -r -p 'ACR 用户名: ' ACR_USER
