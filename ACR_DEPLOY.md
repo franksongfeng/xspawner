@@ -75,7 +75,7 @@ docker run -d --name "$CONTAINER" \
     --stop-signal SIGRTMIN+3 --stop-timeout 30 --restart unless-stopped \
     --tmpfs /run --tmpfs /run/lock --tmpfs /tmp \
     -e "XSPAWNER_CLUSTER=$CLUSTER" -e "XSPAWNER_PORT=$PORT" \
-    -e XSPAWNER_ACCESS=127.0.0.1 -e XSPAWNER_SSL=false -e XSPAWNER_LOG=true \
+    -e XSPAWNER_HOST=127.0.0.1 -e XSPAWNER_ACCESS=127.0.0.1 -e XSPAWNER_LOG=true \
     -v "xspawner-${CLUSTER}-data:/data" \
     -v "xspawner-${CLUSTER}-plugins:/opt/xspawner/xspawner/plugins" \
     xspawner:latest
@@ -99,7 +99,7 @@ curl -fsS --noproxy '*' --retry 10 --retry-connrefused --max-time 5 \
 ssh -N -L 127.0.0.1:8000:127.0.0.1:8000 user@server
 ```
 
-域名和 HTTPS 配置见 [Docker 部署说明](DOCKER.md)。
+这里将根服务绑定到回环地址，经 SSH 隧道访问。若要让局域网客户端直连，启动时将 `XSPAWNER_ACCESS` 设为 `0.0.0.0`，并把 `XSPAWNER_HOST` 设为客户端使用的局域网 IP 或主机名。子服务通过同一入口的 `/proxy/<id>/` 访问。HTTPS 配置见 [Docker 部署说明](DOCKER.md#6-局域网访问)。
 
 ## 5. 排查启动问题
 

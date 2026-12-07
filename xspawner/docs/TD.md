@@ -73,19 +73,17 @@ flowchart TD
 
 - 一个集群由根 administrator 服务和它管理的子服务组成。子 administrator 服务也可以管理自己的子服务。
 - 箭头表示上级启动和停止下级服务。业务插件通常位于叶节点。
-- 启用 Caddy 后，同一域名可容纳多个集群，路由 ID 为 `<cluster>-<id>`，服务入口为 `https://<host>/<cluster>/<id>/`。
+- 同一局域网主机可运行多个集群，通过各自的根服务端口访问。
 
 ### 子服务代理
 
-`Worker.__init__` 注册 `/children/<child-id>/` 及其子路径。代理在当前服务 Store 的 `Children` 分组内按 `value.id` 查找目标，从登记的服务配置读取端口，再连接本机 `127.0.0.1`。目标配置同时启用 `ssl` 并提供 `certfile` 和 `keyfile` 时，代理通过 TLS 连接子服务。
+`Worker.__init__` 注册 `/proxy/<child-id>/` 及其子路径。代理在当前服务 Store 的 `Children` 分组内按 `value.id` 查找目标，从登记的服务配置读取端口，再连接本机 `127.0.0.1`。目标配置同时启用 `ssl` 并提供 `certfile` 和 `keyfile` 时，代理通过 TLS 连接子服务。
 
-| 访问方式 | 子服务 `demo` 的 `/ping` 示例 |
-| --- | --- |
-| 通过直接监听 HTTP 的父服务 | `http://example.com:8000/children/demo/ping` |
-| 通过 Caddy 后面的父服务 | `https://example.com/default/admin/children/demo/ping` |
-| 通过 Caddy 为子服务注册的独立入口 | `https://example.com/default/demo/ping` |
+同一集群的根服务和子服务运行在同一台主机，各用一个监听端口。根服务的 `getAddr()` 返回其局域网地址，例如 `http://192.168.1.10:8000`。子服务通过同一主机名和根服务端口访问，例如 `http://192.168.1.10:8000/proxy/demo/`。如果 `demo` 监听 `9001`，代理连接 `127.0.0.1:9001`。
 
-内置代理移除 `/children/<child-id>` 前缀，保留剩余路径和查询参数。例如，`/children/demo/items?tag=a` 转发为 `/items?tag=a`。访问子服务首页时使用 `/children/demo/`，使页面中的相对链接解析到子服务路径。子服务配置不存在时返回 `404`，无法连接上游时返回 `502`。
+启动和热升级子服务时，父服务通过 `parent_addr` 将自己的完整地址写入子服务 systemd 单元的 `XSPAWNER_PARENT_ADDR`。子服务的 `getAddr()` 在该地址上追加 `/proxy/<id>`，返回值也用于 `POST /get_info` 的 `addr` 字段。多级子服务逐层追加路径，例如 `/proxy/demo/proxy/job`。根单元可以省略 `parent_addr`。子服务单元未设置父地址时，`getAddr()` 使用该子服务配置中的主机名和监听端口。管理进程间的健康检查使用回环地址。
+
+内置代理移除 `/proxy/<child-id>` 前缀，保留剩余路径和查询参数。例如，`/proxy/demo/items?tag=a` 转发为 `/items?tag=a`。访问子服务首页时使用 `/proxy/demo/`，使页面中的相对链接解析到子服务路径。子服务配置不存在时返回 `404`，无法连接上游时返回 `502`。
 
 同一条路由处理普通 HTTP、SSE 和 WebSocket。SSE 在上游连接保持打开时逐块发送。WebSocket 由子服务校验来源并协商子协议，握手成功后在两端转发文本、二进制消息和关闭码。内置 HTTP 转发受所用 Tornado 版本的 HTTP/1.x 解析能力约束，例如 Tornado 6.4 对分块扩展和尾部字段的限制。
 
@@ -139,7 +137,6 @@ XSPAWNER_CLUSTER=default /opt/venv/bin/python -u -m xspawner --id admin --plugin
 | 删除集群并清除卷 | `./deploy/remove.sh <cluster> --purge` |
 | 重启集群 | `docker restart xspawner-<cluster>-admin` |
 | 查看容器内单元 | `docker exec xspawner-<cluster>-admin systemctl status <cluster>-<id>.service --no-pager` |
-| 修改共享 Caddy 的域名站点 | 编辑 `deploy/caddy-sites/@<host>.caddy` 后执行 `./deploy/sync-caddy.sh` |
 
 完整的容器模型、卷、备份与运维说明见 [容器部署指南](../../DOCKER.md)。
 
@@ -163,24 +160,23 @@ XSPAWNER_CLUSTER=default /opt/venv/bin/python -u -m xspawner --id admin --plugin
 - `id` 是服务实例标识，`plugin` 是插件名称。
 - `host` 是对外域名或 IP，`port` 是服务监听端口。
 - `access` 是服务绑定的监听地址。`0.0.0.0` 监听所有 IPv4 接口，`127.0.0.1` 只监听回环接口。
-- `parent` 是启动当前服务的上级实例地址。
+- `parent` 是启动当前服务的上级实例 ID。
 - `log` 控制是否记录日志，`severity` 指定日志级别。
-- `ssl` 启用 HTTPS。手动部署时，若同时传入 `certfile` 和 `keyfile`，服务在其监听端口处理 TLS。证书和私钥参数均为空时，由 Caddy 终止 TLS，服务在本地提供 HTTP。
+- `ssl` 与 `certfile`、`keyfile` 一起启用监听端口上的 HTTPS。默认使用 HTTP。
 
 | 部署方式 | 示例入口 | 本地后端 |
 | --- | --- | --- |
-| 直接提供 HTTP | `http://192.0.2.10:8000/` | `http://127.0.0.1:8000/` |
-| 手动配置证书，直接提供 HTTPS | `https://example.com:8000/` | HTTPS 端口 8000 |
-| 由 Caddy 提供 HTTPS | `https://example.com/default/admin/` | `http://127.0.0.1:8000/` |
+| 直接提供 HTTP | `http://192.168.1.10:8000/` | `http://127.0.0.1:8000/` |
+| 手动配置证书，直接提供 HTTPS | `https://xspawner.lan:8000/` | HTTPS 端口 8000 |
 
 ### 容器部署
 
-[Dockerfile](../../Dockerfile) 构建应用镜像。[入口脚本](../../docker/entrypoint.sh) 生成根服务的 systemd 单元，然后让 systemd 作为容器的 PID 1 运行。启用代理时，多个集群可共用独立的 Caddy 容器或宿主机已有的 Caddy。完整命令、站点配置和卷的使用方式见[容器部署指南](../../DOCKER.md)。
+[Dockerfile](../../Dockerfile) 构建应用镜像。[入口脚本](../../docker/entrypoint.sh) 生成根服务的 systemd 单元，然后让 systemd 作为容器的 PID 1 运行。完整命令和卷的使用方式见[容器部署指南](../../DOCKER.md)。
 
 在宿主机上执行以下命令部署默认集群，直接通过 HTTP 访问 8000 端口。
 
 ```bash
-XSPAWNER_SSL=false ./deploy/cluster.sh default 192.0.2.10 8000
+./deploy/cluster.sh default 192.168.1.10 8000
 ```
 
 验证容器内的 systemd 和根服务，再检查 HTTP 健康端点。将示例 IP 换成部署机器的地址。
@@ -188,16 +184,8 @@ XSPAWNER_SSL=false ./deploy/cluster.sh default 192.0.2.10 8000
 ```bash
 docker exec xspawner-default-admin ps -p 1 -o comm=
 docker exec xspawner-default-admin systemctl is-active default-admin.service default-admin.socket
-curl -fsS http://192.0.2.10:8000/ping
+curl -fsS http://192.168.1.10:8000/ping
 ```
-
-启用 Caddy 时，使用所配置的域名和集群路径检查代理是否可用。使用 Caddy 内部 CA 时，客户端需信任该 CA。
-
-```bash
-curl -fsS https://example.com/default/admin/ping
-```
-
-Caddy 重新加载站点配置后，动态路由需要重新注册。用仓库的 `deploy/sync-caddy.sh` 更新托管的 Caddy 时，脚本会重启相关集群。外部 Caddy 重新加载站点后，可手动重启相关集群。
 
 通过界面启动子服务后，可以按实际实例 ID 查看单元状态。SQLite 数据库位于持久化卷中的 `/data/default.db`。在线备份请用脚本同时导出数据库和插件。
 
@@ -209,7 +197,7 @@ docker exec xspawner-default-admin systemctl is-active default-hello.service def
 远程运维可以通过 SSH 登录部署宿主机并执行仓库脚本，也可以使用 Docker Context 查看远程容器状态。
 
 ```bash
-docker context create xspawner-prod --docker 'host=ssh://ops@192.0.2.10'
+docker context create xspawner-prod --docker 'host=ssh://ops@192.168.1.10'
 docker --context xspawner-prod ps --filter label=xspawner.managed=true
 docker --context xspawner-prod logs xspawner-default-admin
 ```
@@ -221,4 +209,4 @@ docker --context xspawner-prod logs xspawner-default-admin
 
 ### 历史样例
 
-[systemd 状态记录](service_status.txt)和 [Caddy 路由记录](caddy_srv0.txt)来自旧版部署，记录中的单元名和路由路径仅用于回顾。
+[systemd 状态记录](service_status.txt)来自旧版部署。

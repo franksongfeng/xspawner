@@ -26,7 +26,7 @@ ss -lnt 'sport = :8000'
 
 ## 2. 从 GitHub 下载最新源码
 
-源码构建还需要 `git` 和 `flock`。Ubuntu 上缺少这两个工具时，可运行 `sudo apt-get install -y git util-linux`。确认服务器能访问 GitHub、Ubuntu 软件源和 Python 包索引。
+下载源码需要 `git`。Ubuntu 上可运行 `sudo apt-get install -y git`。确认服务器能访问 GitHub、Ubuntu 软件源和 Python 包索引。
 
 以下命令会从 GitHub 将项目克隆到 `~/xspawner`，并为部署脚本添加执行权限。Git 会检出仓库的默认分支 `master`。
 
@@ -47,7 +47,7 @@ UBUNTU_VERSION="$UBUNTU_VERSION" XSPAWNER_IMAGE=xspawner:latest XSPAWNER_PUSH=fa
     ./deploy/build.sh
 ```
 
-在首次构建时，脚本会从 Docker Hub 拉取 Ubuntu 基础镜像，并根据当前源码安装 Python 依赖、构建应用镜像。
+本地缺少对应标签的 Ubuntu 基础镜像时，脚本会从 Docker Hub 拉取。构建会根据当前源码安装 Python 依赖。
 
 启动前先检查本地镜像的平台和应用版本。版本检查使用的临时容器会在命令结束后自动删除。
 
@@ -87,7 +87,7 @@ PORT=8000
 CONTAINER="xspawner-${CLUSTER}-admin"
 
 XSPAWNER_IMAGE=xspawner:latest XSPAWNER_PULL=false \
-XSPAWNER_SSL=false XSPAWNER_ACCESS=127.0.0.1 \
+XSPAWNER_ACCESS=127.0.0.1 \
     ./deploy/cluster.sh "$CLUSTER" 127.0.0.1 "$PORT"
 ```
 
@@ -109,7 +109,7 @@ curl -fsS --noproxy '*' --retry 10 --retry-connrefused --max-time 5 \
 ssh -N -L 127.0.0.1:8000:127.0.0.1:8000 user@server
 ```
 
-域名和 HTTPS 配置见 [Docker 部署说明](DOCKER.md)。
+这里将根服务绑定到回环地址，经 SSH 隧道访问。若要让局域网客户端直连，执行启动命令时省略 `XSPAWNER_ACCESS=127.0.0.1`，并把 `cluster.sh` 的第二个参数设为客户端使用的局域网 IP 或主机名。子服务通过同一入口的 `/proxy/<id>/` 访问。HTTPS 配置见 [Docker 部署说明](DOCKER.md#6-局域网访问)。
 
 ## 6. 排查启动问题
 

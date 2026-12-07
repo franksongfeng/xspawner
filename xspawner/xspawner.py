@@ -62,7 +62,6 @@ from xspawner.constants import (
 from xspawner.store import open_database, config_to_dict, value_to_config, is_config_data, set_store_table, Store #NOQA
 from xspawner.store import set_store_logger
 from xspawner.service import open_service, close_service, get_service_status, upgrade_service # NOQA
-from xspawner.proxy import _prefix, caddy_is_running, caddy_add_route, caddy_del_route  # NOQA
 from xspawner.misc import getSSLContext, zip_folder, make_multipart_request, make_multipart_form, make_docs, parse_reply, get_file_type, is_module_available, is_port_used, getWorkDir, get_similar_cls # NOQA
 from xspawner.validation import ( # NOQA
     RESERVED_PLUGIN_NAMES, is_valid_plugin_name, is_valid_port,
@@ -554,6 +553,11 @@ class _ProxyResponse(tornado.httputil.HTTPMessageDelegate):
 
 class ProxyHandler(tornado.websocket.WebSocketHandler):
     SUPPORTED_METHODS = ("GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS")
+    PREFIX = "/proxy"
+
+    @classmethod
+    def child_addr(cls, parent_addr, child_id):
+        return f"{parent_addr}{cls.PREFIX}/{child_id}"
 
     def initialize(self):
         self._http_stream = None
@@ -922,7 +926,7 @@ class Worker(Workerable):
         handlers.extend([
             (r"/", HomePageHandler),
             (r"/static/(.*)", ResourceHandler, {"path": static_dir}),
-            (r"/children/([^/]+)/?(.*)", ProxyHandler),
+            (ProxyHandler.PREFIX + r"/([^/]+)/?(.*)", ProxyHandler),
             (r"/ping", PingPongHandler)
         ])
         # start http server
@@ -1087,7 +1091,6 @@ class Worker(Workerable):
     def _run_server(self):
         self._ioloop.add_callback(self.loop)
         self._ioloop.add_callback(self._start_store)
-        self._ioloop.add_callback(self.add_route)
 
         activated = _take_activated_sockets()
         try:
@@ -1169,7 +1172,6 @@ class Worker(Workerable):
         async def _finish():
             try:
                 await self._controller.stop()
-                await self.del_route()
             except Exception:
                 self.eLog(traceback.format_exc())
             finally:
@@ -1187,7 +1189,6 @@ class Worker(Workerable):
         async def _shutdown():
             try:
                 await self._controller.stop()
-                await self.del_route()
             except Exception:
                 self.eLog(traceback.format_exc())
             finally:
@@ -1199,20 +1200,20 @@ class Worker(Workerable):
 
     def getAddr(self):
         self.iLog("getAddr BEG")
-        scheme = "https" if self._config.ssl else "http"
-        host_addr = "{}://{}".format(scheme, self._config.host)
-        if self.use_caddy():
-            # addr like https://HOST/CLUSTER/ID
-            addr = "{}{}".format(host_addr, _prefix(self._config.id))
+        config = self._config
+        parent_addr = os.environ.get("XSPAWNER_PARENT_ADDR") if config.parent else ""
+        if parent_addr:
+            addr = ProxyHandler.child_addr(parent_addr, config.id)
         else:
-            addr = "{}:{}".format(host_addr, self._config.port)
+            scheme = "https" if config.ssl and config.certfile and config.keyfile else "http"
+            addr = f"{scheme}://{config.host}:{config.port}"
         self.iLog(f"getAddr END {addr}")
         return addr
 
     def getLocalAddr(self, port=None):
         self.iLog(f"getLocalAddr BEG {port}")
         addr = "{}://127.0.0.1:{}".format(
-            "https" if self._config.ssl and not self.use_caddy() else "http",
+            "https" if self._config.ssl and self._config.certfile and self._config.keyfile else "http",
             port if port is not None else self._config.port)
         self.iLog("getLocalAddr END")
         return addr
@@ -1242,32 +1243,6 @@ class Worker(Workerable):
             self._fatal = True
             self._server.stop()
             self._ioloop.stop()
-
-    def use_caddy(self):
-        self.iLog("use_caddy BEG")
-        res = self._config.ssl and (not self._config.certfile) and (not self._config.keyfile)
-        self.iLog(f"use_caddy END {res}")
-        return res
-
-    async def add_route(self):
-        self.iLog("add_route BEG")
-        if self.use_caddy():
-            if await caddy_is_running():
-                ok = await caddy_add_route(self._config.host, self._config.id, self._config.port)
-                self.iLog(f"caddy add route {self._config.id}:{self._config.port} {ok}")
-            else:
-                raise Exception("Caddy is out of work!")
-        self.iLog("add_route END")
-
-    async def del_route(self):
-        self.iLog("del_route BEG")
-        if self.use_caddy():
-            if await caddy_is_running():
-                ok = await caddy_del_route(self._config.host, self._config.id)
-                self.iLog(f"caddy del route {self._config.id} {ok}")
-            else:
-                raise Exception("Caddy is out of work!")
-        self.iLog("del_route END")
 
     def getConfig(self) -> Config:
         """返回实例内部的配置元组 self._config。"""
@@ -1567,7 +1542,7 @@ class Manager(Worker): # NOQA
             return False
 
         # 写入 unit 和等待 systemctl 都是同步操作。
-        if not await self._ioloop.run_in_executor(None, open_service, child_config):
+        if not await self._ioloop.run_in_executor(None, open_service, child_config, self.getAddr()):
             self.eLog(f"failed to start child {child_config}!")
             return False
 
@@ -1652,7 +1627,7 @@ class Manager(Worker): # NOQA
 
         old_pid = _service_pid(get_service_status(child_id))
 
-        if not upgrade_service(child_config):
+        if not upgrade_service(child_config, self.getAddr()):
             self.eLog(f"Failed to upgrade child {child_id}")
             return False
 

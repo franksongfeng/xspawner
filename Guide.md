@@ -37,9 +37,9 @@ XSpawner 的项目结构清晰，采用模块化设计：
 - **示例代码**（`demo/`）覆盖多种使用场景，便于快速上手。
 - **部署脚本**（`deploy/*.sh`）负责容器集群的构建、镜像推送与拉取、部署、备份和删除。操作方式见 [容器部署指南](DOCKER.md)。
 
-插件的 `static/` 子目录会通过 `GET /static/<path>` 暴露。例如，`plugins/foo/static/logo.png` 对应 `/static/logo.png`。通过父服务的内置代理访问时，路径为 `/children/<child-id>/static/<path>`。通过 Caddy 的独立服务路由访问时，路径为 `/<cluster>/<id>/static/<path>`。页面里请使用相对路径（如 `static/logo.png`）。该目录公开可读，不要放密钥等敏感文件。
+插件的 `static/` 子目录会通过 `GET /static/<path>` 暴露。例如，`plugins/foo/static/logo.png` 对应 `/static/logo.png`。通过父服务的内置代理访问时，路径为 `/proxy/<child-id>/static/<path>`。页面里请使用相对路径（如 `static/logo.png`）。该目录公开可读，不要放密钥等敏感文件。
 
-每个 Worker 都提供内置子服务代理。把 `children/<child-id>/` 接在父服务入口后，即可访问其已登记子服务的 HTTP、SSE 和 WebSocket 端点。访问子服务首页时使用末尾斜杠，便于浏览器正确解析相对路径。详见 [子服务代理](xspawner/docs/TD.md#子服务代理)。
+每个 Worker 都提供内置子服务代理。把 `proxy/<child-id>/` 接在父服务入口后，即可访问其已登记子服务的 HTTP、SSE 和 WebSocket 端点。访问子服务首页时使用末尾斜杠，便于浏览器正确解析相对路径。详见 [子服务代理](xspawner/docs/TD.md#子服务代理)。
 
 主程序包内部按功能划分了多个子目录和模块。
 

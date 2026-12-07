@@ -47,30 +47,18 @@ fi
 
 cd "$(dirname "$0")/.."
 source deploy/lib-cluster.sh
-source deploy/lib-caddy.sh
 validate_cluster_name "$CLUSTER"
 
 IMAGE="${XSPAWNER_IMAGE:-xspawner:latest}"
 NAME="xspawner-${CLUSTER}-admin"
 DATA_VOLUME="xspawner-${CLUSTER}-data"
 PLUGIN_VOLUME="xspawner-${CLUSTER}-plugins"
-SSL="${XSPAWNER_SSL:-true}"
-MANAGE_CADDY="${XSPAWNER_MANAGE_CADDY:-true}"
-ACCESS="${XSPAWNER_ACCESS:-}"
+ACCESS="${XSPAWNER_ACCESS:-0.0.0.0}"
 ROOT_ID="${XSPAWNER_ID:-admin}"
 if ! [[ "${ROOT_ID}" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$ ]]; then
     echo "invalid administrator instance ID: ${ROOT_ID}" >&2
     exit 1
 fi
-if [ -z "${ACCESS}" ]; then
-    if [ "${SSL}" = "true" ]; then
-        # 启用 Caddy 时服务只监听回环地址，由 Caddy 统一对外。
-        ACCESS=127.0.0.1
-    else
-        ACCESS=0.0.0.0
-    fi
-fi
-
 # ── 1. 所有集群共用的镜像 ─────────────────────────────────────────────────
 # 默认：本地没有 XSPAWNER_IMAGE 时用 ./deploy/build.sh 构建。
 # XSPAWNER_PULL=true   本地没有时从镜像仓库拉取（XSPAWNER_IMAGE 需为仓库引用）
@@ -100,43 +88,11 @@ if [ "${PULL_MODE}" = "always" ] || ! docker image inspect "${IMAGE}" >/dev/null
     fi
 fi
 
-# ── 2. Caddy（可选）：TLS 与 /<cluster>/<id> 动态路由 ───────────────────────
-sites_dir=
-if [ "${SSL}" = "true" ] && [ "${MANAGE_CADDY}" = "true" ]; then
-    caddy_running=$(docker inspect -f '{{.State.Running}}' xspawner-caddy 2>/dev/null || true)
-    ./deploy/caddy.sh
-    sites_dir=$(caddy_sites_dir)
-    exec 9>"$sites_dir/.xspawner-sites.lock"
-    flock 9
-
-    reload_caddy=false
-    if ! caddy_site_for_host "$sites_dir" "$HOST" >/dev/null; then
-        site="$sites_dir/@${HOST}.caddy"
-        cat > "$site" <<EOF
-https://${HOST} {
-    tls internal
-    handle {
-        respond "Not Found" 404
-    }
-}
-EOF
-        reload_caddy=true
-    fi
-
-    # Caddy reload 会丢弃动态路由，重启已有集群容器让路由重新注册。
-    if [ "$reload_caddy" = "true" ] || [ "$caddy_running" != "true" ]; then
-        if ! ./deploy/sync-caddy.sh; then
-            if [ "$reload_caddy" = "true" ]; then rm -- "$site"; fi
-            exit 1
-        fi
-    fi
-fi
-
-# ── 3. 持久化卷 ───────────────────────────────────────────────────────────
+# ── 2. 持久化卷 ───────────────────────────────────────────────────────────
 docker volume create "${DATA_VOLUME}" >/dev/null
 docker volume create "${PLUGIN_VOLUME}" >/dev/null
 
-# ── 4. 启动/重建集群容器 ──────────────────────────────────────────────────
+# ── 3. 启动/重建集群容器 ──────────────────────────────────────────────────
 if docker inspect "${NAME}" >/dev/null 2>&1; then
     docker stop -t 30 "${NAME}" >/dev/null
     docker rm "${NAME}" >/dev/null
@@ -149,7 +105,6 @@ env_args=(
     --env "XSPAWNER_HOST=${HOST}"
     --env "XSPAWNER_PORT=${ROOT_PORT}"
     --env "XSPAWNER_ACCESS=${ACCESS}"
-    --env "XSPAWNER_SSL=${SSL}"
     --env "XSPAWNER_LOG=${XSPAWNER_LOG:-true}"
     --env "XSPAWNER_SEVERITY=${XSPAWNER_SEVERITY:-info}"
     --env "XSPAWNER_DATA_DIR=/data"
@@ -193,22 +148,10 @@ docker run -d \
     --volume "${DATA_VOLUME}:/data" \
     "${IMAGE}" >/dev/null
 
-if [ -n "$sites_dir" ]; then
-    printf '%s\n' "$HOST" > "$sites_dir/.cluster-${CLUSTER}.host"
-fi
-
 echo "cluster ${CLUSTER} started"
 echo "  image     : ${IMAGE}"
 echo "  container : ${NAME}"
 echo "  host      : ${HOST}"
 echo "  root port : ${ROOT_PORT}"
 echo "  access    : ${ACCESS}"
-if [ "${SSL}" = "true" ] && [ "${MANAGE_CADDY}" != "true" ]; then
-    echo "  caddy     : external 127.0.0.1:2019"
-fi
-if [ "${SSL}" = "true" ]; then
-    echo "  UI        : https://${HOST}/${CLUSTER}/${ROOT_ID}/"
-else
-    # 不使用 Caddy 时服务直接监听端口，UI 在根路径 "/"。
-    echo "  UI        : http://${HOST}:${ROOT_PORT}/"
-fi
+echo "  UI        : http://${HOST}:${ROOT_PORT}/"

@@ -244,7 +244,7 @@ def socket_active(srv_id: str) -> bool:
     return result.returncode == 0
 
 
-def upgrade_service(config: Config) -> bool:
+def upgrade_service(config: Config, parent_addr: str = "") -> bool:
     """热升级一个已存在的服务。
 
     有 socket activation 时只 restart service，socket 单元保持监听，
@@ -258,7 +258,7 @@ def upgrade_service(config: Config) -> bool:
         service_path = f"{SERVICE_DIR}/{service_name}.service"
         socket_path = f"{SERVICE_DIR}/{service_name}.socket"
         with open(service_path, 'w') as f:
-            f.write(generate_service_file(config))
+            f.write(generate_service_file(config, parent_addr))
         with open(socket_path, 'w') as f:
             f.write(generate_socket_file(config))
 
@@ -351,7 +351,7 @@ def get_exec_cmd(config: Config) -> str:
 # systemd unit 文件生成
 # ---------------------------------------------------------------------------
 
-def generate_service_file(config: Config) -> str:
+def generate_service_file(config: Config, parent_addr: str = "") -> str:
     """
     生成 systemd service 文件内容。
     unit 名直接使用服务 id；集群级环境（cluster/data dir）写入 unit，
@@ -368,11 +368,17 @@ def generate_service_file(config: Config) -> str:
 
     work_dir = os.getcwd()
 
+    env_values = {
+        "XSPAWNER_CLUSTER": os.environ.get("XSPAWNER_CLUSTER"),
+        "XSPAWNER_DATA_DIR": os.environ.get("XSPAWNER_DATA_DIR"),
+        "XSPAWNER_PARENT_ADDR": parent_addr if config.parent else "",
+    }
     env_lines = []
-    for key in ("XSPAWNER_CLUSTER", "XSPAWNER_DATA_DIR"):
-        value = os.environ.get(key)
+    for key, value in env_values.items():
         if value:
             value = value.replace("\\", "\\\\").replace('"', '\\"')
+            if key == "XSPAWNER_PARENT_ADDR":
+                value = value.replace("%", "%%")
             env_lines.append(f'Environment="{key}={value}"')
     environment = "".join(line + "\n" for line in env_lines)
 
@@ -422,7 +428,7 @@ def _unit_belongs_to(service_path: str, config: Config) -> bool:
     return host_ok and port_ok and wd_ok
 
 
-def open_service(config: Config) -> bool:
+def open_service(config: Config, parent_addr: str = "") -> bool:
     logger.info(f"open_service BEG {config}")
     service_name = unit_name(config.id)
     service_path = f"{SERVICE_DIR}/{service_name}.service"
@@ -440,7 +446,7 @@ def open_service(config: Config) -> bool:
         service_path = f"{SERVICE_DIR}/{service_name}.service"
         socket_path = f"{SERVICE_DIR}/{service_name}.socket"
         with open(service_path, 'w') as f:
-            f.write(generate_service_file(config))
+            f.write(generate_service_file(config, parent_addr))
         with open(socket_path, 'w') as f:
             f.write(generate_socket_file(config))
         logger.info(f"Wrote unit files {service_path}, {socket_path};")

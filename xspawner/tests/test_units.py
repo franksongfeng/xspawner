@@ -33,6 +33,10 @@ class UnitGenerationTests(unittest.TestCase):
         self.assertIn("PartOf=cluster1-admin.service", text)
         self.assertIn("TimeoutStopSec=30", text)
 
+    def test_child_unit_receives_parent_proxy_address(self):
+        text = generate_service_file(_config(), "http://xspawner.lan:8000/proxy/admin2")
+        self.assertIn('Environment="XSPAWNER_PARENT_ADDR=http://xspawner.lan:8000/proxy/admin2"', text)
+
     def test_root_service_after_network(self):
         text = generate_service_file(_config(parent=""))
         # network.target 只保留在 After 中，不再作为 Requires

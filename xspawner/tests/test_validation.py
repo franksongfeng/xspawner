@@ -177,6 +177,22 @@ def _bare_server(config=None):
 
 
 @unittest.skipIf(xs is None, SKIP_REASON)
+class WorkerAddressTests(unittest.TestCase):
+    def test_root_with_legacy_ssl_flag_uses_http(self):
+        srv = _bare_server(_make_config(ssl=True))
+        self.assertEqual(srv.getAddr(), "http://example.com:8000")
+        self.assertEqual(srv.getLocalAddr(), "http://127.0.0.1:8000")
+
+    def test_child_uses_parent_proxy_address(self):
+        srv = _bare_server(_make_config(id="job", parent="demo", port=8002))
+        with mock.patch.dict(os.environ, {
+            "XSPAWNER_PARENT_ADDR": "https://xspawner.lan:8000/proxy/demo",
+        }):
+            self.assertEqual(srv.getAddr(), "https://xspawner.lan:8000/proxy/demo/proxy/job")
+            self.assertEqual(srv.getLocalAddr(), "http://127.0.0.1:8002")
+
+
+@unittest.skipIf(xs is None, SKIP_REASON)
 class StartChildTests(AsyncTestCase):
     def setUp(self):
         super().setUp()
@@ -269,12 +285,13 @@ class StartChildTests(AsyncTestCase):
         self.srv.postJson = mock.AsyncMock(return_value=[])
         callback_ran = threading.Event()
 
-        def slow_open(config):
+        def slow_open(config, parent_addr):
             self.io_loop.add_callback(callback_ran.set)
             return callback_ran.wait(timeout=3)
 
-        with mock.patch.object(xs, "open_service", side_effect=slow_open):
+        with mock.patch.object(xs, "open_service", side_effect=slow_open) as open_service:
             result = await self.srv._start_child(None, {"id": "child1"})
+        open_service.assert_called_once_with(xs.value_to_config(data), "http://example.com:8000")
         self.assertEqual(result, {"id": "child1", "pid": 321})
 
     @gen_test

@@ -101,17 +101,17 @@ class ProxyTests(AsyncHTTPTestCase):
     def test_empty_request_bodies(self):
         for method in ("POST", "PUT", "PATCH"):
             with self.subTest(method=method):
-                response = self.fetch("/children/child/upstream", method=method, body=b"")
+                response = self.fetch("/proxy/child/upstream", method=method, body=b"")
                 self.assertEqual(response.code, 200)
                 self.assertEqual(response.body, method.encode() + b":")
 
     def test_multiple_set_cookie_headers(self):
-        response = self.fetch("/children/child/upstream")
+        response = self.fetch("/proxy/child/upstream")
         self.assertEqual(response.code, 200)
         self.assertEqual(response.headers.get_list("Set-Cookie"), COOKIES)
 
     def test_redirect_is_forwarded_without_following_it(self):
-        response = self.fetch("/children/child/redirect", follow_redirects=False)
+        response = self.fetch("/proxy/child/redirect", follow_redirects=False)
         self.assertEqual(response.code, 302)
         self.assertEqual(response.headers["Location"], "/upstream")
 
@@ -119,7 +119,7 @@ class ProxyTests(AsyncHTTPTestCase):
         with socket.socket() as upstream:
             upstream.bind(("127.0.0.1", 0))
             self.child_config["port"] = upstream.getsockname()[1]
-            response = self.fetch("/children/child/upstream")
+            response = self.fetch("/proxy/child/upstream")
         self.assertEqual(response.code, 502)
 
     @gen_test
@@ -133,7 +133,7 @@ class ProxyTests(AsyncHTTPTestCase):
                 first_event.set()
 
         response = self.http_client.fetch(HTTPRequest(
-            self.get_url("/children/child/events"), streaming_callback=on_chunk,
+            self.get_url("/proxy/child/events"), streaming_callback=on_chunk,
         ))
         try:
             await first_event.wait()
@@ -150,7 +150,7 @@ class ProxyTests(AsyncHTTPTestCase):
         stream = await client.connect("127.0.0.1", self.get_http_port())
         try:
             await stream.write(
-                b"GET /children/child/events HTTP/1.1\r\nHost: localhost\r\n\r\n"
+                b"GET /proxy/child/events HTTP/1.1\r\nHost: localhost\r\n\r\n"
             )
             await stream.read_until(b"data: first\n\n")
         finally:
@@ -180,7 +180,7 @@ class ProxyTests(AsyncHTTPTestCase):
         self.child_config["port"] = port
         received = Queue()
         response = self.http_client.fetch(HTTPRequest(
-            self.get_url("/children/child/events"), streaming_callback=received.put_nowait,
+            self.get_url("/proxy/child/events"), streaming_callback=received.put_nowait,
         ))
         try:
             body = bytearray()
@@ -195,14 +195,14 @@ class ProxyTests(AsyncHTTPTestCase):
             upstream.stop()
 
     async def connect_echo_socket(self):
-        url = self.get_url("/children/child/socket/a%2Fb?key=x%26y")
+        url = self.get_url("/proxy/child/socket/a%2Fb?key=x%26y")
         request = HTTPRequest(url.replace("http:", "ws:", 1), headers={
             "Origin": self.get_url("").rstrip("/"),
         })
         return await websocket_connect(request, subprotocols=["unsupported", "echo"])
 
     def test_websocket_origin_rejected_by_upstream(self):
-        response = self.fetch("/children/child/socket/rejected", headers={
+        response = self.fetch("/proxy/child/socket/rejected", headers={
             "Upgrade": "websocket",
             "Connection": "Upgrade",
             "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==",

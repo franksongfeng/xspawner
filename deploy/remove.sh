@@ -1,8 +1,7 @@
 #!/bin/bash
 # 删除一个 xspawner 集群。
 #
-# 默认删除容器和站点关联，保留数据卷和插件卷。
-# Caddy 站点由同域名下的集群共享。
+# 默认删除容器，保留数据卷和插件卷。
 # 加 --purge 才会删除命名卷（不可恢复，请先备份）。
 #
 # 用法:
@@ -32,7 +31,6 @@ done
 
 cd "$(dirname "$0")/.."
 source deploy/lib-cluster.sh
-source deploy/lib-caddy.sh
 validate_cluster_name "$CLUSTER"
 
 if [ "${PURGE}" = "true" ]; then
@@ -40,31 +38,13 @@ if [ "${PURGE}" = "true" ]; then
 fi
 
 NAME="xspawner-${CLUSTER}-admin"
-sites_dir="$PWD/deploy/caddy-sites"
-caddy_running=false
-if docker inspect xspawner-caddy >/dev/null 2>&1; then
-    sites_dir=$(caddy_sites_dir)
-    caddy_running=$(docker inspect -f '{{.State.Running}}' xspawner-caddy)
-fi
-exec 9>"$sites_dir/.xspawner-sites.lock"
-flock 9
-
-container_host=
 if docker inspect "${NAME}" >/dev/null 2>&1; then
-    container_host=$(caddy_container_host "$NAME")
     # 先按容器 stop signal 正常停止 systemd，再强制移除，避免直接 kill。
     docker stop -t 30 "${NAME}" >/dev/null 2>&1 || true
     docker rm -fv "${NAME}" >/dev/null
     echo "removed container ${NAME}"
 else
     echo "container ${NAME} not found"
-fi
-
-caddy_release_site "$sites_dir" "$CLUSTER" "$container_host"
-
-# Caddy reload 会丢弃动态路由；重启剩余集群让它们重新注册。
-if [ "$CADDY_SITE_CHANGED" = "true" ] && [ "$caddy_running" = "true" ]; then
-    ./deploy/sync-caddy.sh
 fi
 
 if [ "${PURGE}" = "true" ]; then

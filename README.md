@@ -28,14 +28,14 @@ XSpawner is suitable for the following scenarios:
 
 ## Docker Deployment
 
-The repository includes one generic Dockerfile for **administrator service clusters**. A cluster is one root administrator plus all services it manages, and runs in a single container. The image is built once and reused by every cluster; the domain/IP, ports and cluster id are passed as runtime environment variables. Docker Compose is not required.
+XSpawner is intended for LAN deployments. The repository includes one generic Dockerfile for **administrator service clusters**. A cluster is one root administrator plus all services it manages, and runs in a single container. The image is built once and reused by every cluster; the domain/IP, ports and cluster id are passed as runtime environment variables. Docker Compose is not required.
 
 The default build uses Ubuntu 20.04 and Python 3.8. Set `UBUNTU_VERSION=24.04` to build with Ubuntu 24.04 and Python 3.12.
 
 ```bash
 chmod +x deploy/*.sh
 ./deploy/build.sh
-./deploy/cluster.sh default example.com 8000
+./deploy/cluster.sh default 192.168.1.10 8000
 
 # 在线备份 / 删除集群
 ./deploy/backup.sh default
@@ -43,9 +43,9 @@ chmod +x deploy/*.sh
 ./deploy/remove.sh default --purge  # 同时删除数据卷和插件卷
 ```
 
-Cluster names match `[a-z0-9_]+`. The Caddy example exposes the administrator at `https://example.com/default/admin/`. For direct HTTP, deploy with `XSPAWNER_SSL=false` and open `http://example.com:8000/`.
+Cluster names match `[a-z0-9_]+`. Open `http://192.168.1.10:8000/` on the LAN, using your deployment host's IP address or LAN hostname.
 
-Each Worker can proxy requests to its registered child services through `/children/<child-id>/` on the parent URL. For example, use `http://example.com:8000/children/demo/ping` over direct HTTP or `https://example.com/default/admin/children/demo/ping` when the parent is behind Caddy. The built-in proxy supports HTTP, SSE, and WebSocket. See the [child service proxy reference](xspawner/docs/TD.md#子服务代理).
+The root and child services listen on separate ports on the same host. Clients reach registered child services through the parent URL at `/proxy/<child-id>/`, for example `http://192.168.1.10:8000/proxy/demo/ping`. The built-in proxy supports HTTP, SSE, and WebSocket. See the [child service proxy reference](xspawner/docs/TD.md#子服务代理).
 
 The image can be distributed through your own registry instead of being rebuilt on every host:
 
@@ -57,12 +57,12 @@ The image can be distributed through your own registry instead of being rebuilt 
 # or let cluster.sh pull it (XSPAWNER_PULL=always pulls on every deploy)
 XSPAWNER_IMAGE=registry.example.com/my-ns/xspawner:1.2.3 \
 XSPAWNER_PULL=true \
-    ./deploy/cluster.sh default example.com 8000
+    ./deploy/cluster.sh default 192.168.1.10 8000
 ```
 
 `push.sh` supports multiple tags, `--all-tags`, automatic `docker login` via `XSPAWNER_REGISTRY_USER` / `XSPAWNER_REGISTRY_PASSWORD` (`_FILE`), and `XSPAWNER_PUSH=true ./deploy/build.sh` builds and pushes in one step. Registry addresses must be lowercase and namespaced, and pull by digest (`@sha256:...`) is supported.
 
-See [DOCKER.md](DOCKER.md) for the container model, runtime variables, volumes, optional Caddy setup, registry push/pull, backup/update procedures and security notes.
+See [DOCKER.md](DOCKER.md) for the container model, runtime variables, volumes, registry push/pull, backup/update procedures and security notes.
 
 Container deployment is the only supported deployment model; xspawner ships no bare-metal/systemd helper scripts.
 
