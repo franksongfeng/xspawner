@@ -52,6 +52,8 @@ classDiagram
 - **Manager** 提供子服务和插件管理 API。
 - **Administrator** 提供子服务管理界面，页面路由包括 `/`、`/start`、`/upgrade`、`/stop`、`/trace` 和 `/debug`。
 
+`Worker` 和 `Manager` 是基类。服务实例由 `Administrator` 等具体子类创建。
+
 ## 系统架构
 
 ```mermaid
@@ -77,11 +79,11 @@ flowchart TD
 
 ### 子服务代理
 
-`Worker.__init__` 注册 `/proxy/<child-id>/` 及其子路径。代理在当前服务 Store 的 `Children` 分组内按 `value.id` 查找目标，从登记的服务配置读取端口，再通过 HTTP 或 WebSocket 连接本机 `127.0.0.1`。子服务的 systemd socket 只绑定回环地址。
+`Worker.__init__` 只为根服务注册 `/proxy/<child-id>/` 及其子路径。代理在根服务 Store 的 `Children` 分组内按 `value.id` 查找直接登记的子服务，从配置读取端口，再通过 HTTP 或 WebSocket 连接本机 `127.0.0.1`。子服务的 systemd socket 只绑定回环地址。
 
 同一集群的根服务和子服务运行在同一台主机，各用一个监听端口。根服务的 `getAddr()` 返回其局域网地址，例如 `http://192.168.1.10:8000`。子服务通过同一主机名和根服务端口访问，例如 `http://192.168.1.10:8000/proxy/demo/`。如果 `demo` 监听 `9001`，代理连接 `127.0.0.1:9001`。
 
-启动和热升级子服务时，父服务通过 `parent_addr` 将自己的完整地址写入子服务 systemd 单元的 `XSPAWNER_PARENT_ADDR`。子服务的 `getAddr()` 在该地址上追加 `/proxy/<id>`，返回值也用于 `POST /get_info` 的 `addr` 字段。多级子服务逐层追加路径，例如 `/proxy/demo/proxy/job`。根单元可以省略 `parent_addr`。子服务单元未设置父地址时，`getAddr()` 使用该子服务配置中的主机名和监听端口。管理进程间的健康检查使用回环地址。
+根服务启动或热升级子服务时，通过 `parent_addr` 将自己的完整地址写入子服务 systemd 单元的 `XSPAWNER_PARENT_ADDR`。直接子服务的 `getAddr()` 在该地址上追加 `/proxy/<id>`，返回值也用于 `POST /get_info` 的 `addr` 字段。子服务仍可管理自己的下级服务，这些下级服务公布本机回环地址。管理进程间的健康检查使用回环地址。
 
 内置代理移除 `/proxy/<child-id>` 前缀，保留剩余路径和查询参数。例如，`/proxy/demo/items?tag=a` 转发为 `/items?tag=a`。访问子服务首页时，代理会将普通 GET 或 HEAD 请求从 `/proxy/demo` 重定向到 `/proxy/demo/`，使相对链接解析到子服务路径。子服务配置不存在时返回 `404`，无法连接上游时返回 `502`。
 

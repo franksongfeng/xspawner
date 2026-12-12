@@ -178,19 +178,30 @@ def _bare_server(config=None):
 
 @unittest.skipIf(xs is None, SKIP_REASON)
 class WorkerAddressTests(unittest.TestCase):
+    def test_service_base_classes_cannot_be_instantiated(self):
+        for base in (xs.Worker, xs.Manager):
+            with self.subTest(base=base), mock.patch.object(xs.Worker, "_instance", None):
+                with self.assertRaisesRegex(TypeError, "base class"):
+                    base(config=_make_config())
+                with self.assertRaisesRegex(TypeError, "base class"):
+                    base.getInstance(config=_make_config())
+
     def test_root_without_tls_uses_http(self):
         srv = _bare_server()
         self.assertEqual(srv.getAddr(), "http://example.com:8000")
         self.assertEqual(srv.getLocalAddr(), "http://127.0.0.1:8000")
 
     def test_tls_root_connects_to_children_over_http(self):
+        class TestWorker(xs.Worker):
+            pass
+
         ssl_context = object()
         for host in ("example.com", "192.168.1.10"):
             with self.subTest(host=host), mock.patch.object(xs, "Log"), \
                     mock.patch.object(xs, "set_store_logger"), \
                     mock.patch.object(xs, "getSSLContext", return_value=ssl_context), \
                     mock.patch.object(xs.tornado.httpserver, "HTTPServer") as server:
-                srv = xs.Worker(_make_config(
+                srv = TestWorker(_make_config(
                     host=host, access="0.0.0.0", ssl=True, certfile="root.crt", keyfile="root.key",
                 ))
                 self.assertIs(server.call_args.kwargs["ssl_options"], ssl_context)
@@ -199,17 +210,20 @@ class WorkerAddressTests(unittest.TestCase):
                 self.assertEqual(srv.getLocalAddr(), "https://127.0.0.1:8000")
                 self.assertEqual(srv.getLocalAddr(8002), "http://127.0.0.1:8002")
 
-    def test_child_uses_parent_proxy_address(self):
+    def test_child_uses_root_proxy_address(self):
+        class TestWorker(xs.Worker):
+            pass
+
         with mock.patch.object(xs, "Log"), mock.patch.object(xs, "set_store_logger"), \
                 mock.patch.object(xs.tornado.httpserver, "HTTPServer") as server, \
                 mock.patch.dict(os.environ, {
-            "XSPAWNER_PARENT_ADDR": "https://xspawner.lan:8000/proxy/demo",
+            "XSPAWNER_PARENT_ADDR": "https://xspawner.lan:8000",
         }):
-            srv = xs.Worker(_make_config(
-                id="job", parent="demo", port=8002, access="0.0.0.0",
+            srv = TestWorker(_make_config(
+                id="job", parent="admin", port=8002, access="0.0.0.0",
                 ssl=True, certfile="root.crt", keyfile="root.key",
             ))
-            self.assertEqual(srv.getAddr(), "https://xspawner.lan:8000/proxy/demo/proxy/job")
+            self.assertEqual(srv.getAddr(), "https://xspawner.lan:8000/proxy/job")
             self.assertEqual(srv.getLocalAddr(), "http://127.0.0.1:8002")
             config = srv.getConfig()
             self.assertEqual((config.host, config.access), ("127.0.0.1", "127.0.0.1"))
@@ -355,6 +369,14 @@ class StartChildTests(AsyncTestCase):
         self.assertEqual(rt, {"id": "child2", "pid": 321})
         open_mock.assert_called_once()
         self.srv.addValue.assert_not_called()
+
+    @gen_test
+    async def test_non_root_service_starts_children_without_a_public_proxy_address(self):
+        self.srv._config = _make_config(id="admin2", parent="admin")
+        config = _make_config(id="child", parent="admin2", port=8102)
+        rt, open_mock = await self._start({"id": "child"}, stored=config._asdict())
+        self.assertEqual(rt, {"id": "child", "pid": 321})
+        open_mock.assert_called_once_with(config, "")
 
     @gen_test
     async def test_invalid_config_is_rejected(self):

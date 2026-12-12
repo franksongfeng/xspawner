@@ -191,7 +191,7 @@ class Administrator(Manager): # NOQA
                 "vsn":  info.get("vsn", "-"),
                 "pid":  info.get("pid", "-"),
                 "time": info.get("start_time", "-"),
-                "addr": info.get("addr") or "-",
+                "addr": (info.get("addr") or "-") if not self._config.parent else "-",
             }
 
         if children:

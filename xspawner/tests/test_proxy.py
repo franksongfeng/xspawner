@@ -67,6 +67,10 @@ class EchoSocket(WebSocketHandler):
         self.settings["socket_closed"].put_nowait((self.close_code, self.close_reason))
 
 
+class ProxyTestWorker(Worker):
+    pass
+
+
 class ProxyTests(AsyncHTTPTestCase):
     def get_app(self):
         self.continue_stream = Event()
@@ -75,7 +79,7 @@ class ProxyTests(AsyncHTTPTestCase):
         with mock.patch("xspawner.xspawner.Log"), \
                 mock.patch("xspawner.xspawner.set_store_logger"), \
                 mock.patch("xspawner.xspawner.tornado.httpserver.HTTPServer") as server:
-            self.worker = Worker(_make_config())
+            self.worker = ProxyTestWorker(_make_config())
         app = server.call_args.args[0]
         app.add_handlers(r".*", [
             (r"/upstream", Upstream),
@@ -115,8 +119,8 @@ class ProxyTests(AsyncHTTPTestCase):
         response = self.fetch("/proxy/child/upstream")
         self.assertEqual(response.code, 200)
 
-    def test_child_home_redirect_preserves_proxy_chain_and_query(self):
-        response = self.fetch("/proxy/child/proxy/child?tag=a%26b", follow_redirects=False)
+    def test_child_home_redirect_preserves_query(self):
+        response = self.fetch("/proxy/child?tag=a%26b", follow_redirects=False)
         self.assertEqual(response.code, 302)
         self.assertEqual(response.headers["Location"], "child/?tag=a%26b")
 
@@ -241,3 +245,16 @@ class ProxyTests(AsyncHTTPTestCase):
         conn = await self.connect_echo_socket()
         conn.close(4002, "client closed")
         self.assertEqual(await self.socket_closed.get(), (4002, "client closed"))
+
+
+class ChildProxyTests(AsyncHTTPTestCase):
+    def get_app(self):
+        with mock.patch("xspawner.xspawner.Log"), \
+                mock.patch("xspawner.xspawner.set_store_logger"), \
+                mock.patch("xspawner.xspawner.tornado.httpserver.HTTPServer") as server:
+            ProxyTestWorker(_make_config(id="child", parent="admin"))
+        return server.call_args.args[0]
+
+    def test_child_serves_local_endpoints_without_registering_a_proxy(self):
+        self.assertEqual(self.fetch("/ping").body, b"pong")
+        self.assertEqual(self.fetch("/proxy/job/ping").code, 404)

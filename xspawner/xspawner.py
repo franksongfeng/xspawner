@@ -885,6 +885,11 @@ class Worker(Workerable):
     # _logger is a Log instance
     # _instance is xspawner singleton service
 
+    def __new__(cls, *args, **kwargs):
+        if cls in (Worker, Manager):
+            raise TypeError(f"{cls.__name__} is a base class. Instantiate a subclass.")
+        return super().__new__(cls)
+
     def __init__(self, config, **kwargs):
         config = local_service_config(config)
         print("__init__ BEG {} {}".format(config, kwargs))
@@ -931,9 +936,10 @@ class Worker(Workerable):
         handlers.extend([
             (r"/", HomePageHandler),
             (r"/static/(.*)", ResourceHandler, {"path": static_dir}),
-            (ProxyHandler.PREFIX + r"/([^/]+)/?(.*)", ProxyHandler),
             (r"/ping", PingPongHandler)
         ])
+        if not config.parent:
+            handlers.append((ProxyHandler.PREFIX + r"/([^/]+)/?(.*)", ProxyHandler))
         # start http server
         app = tornado.web.Application(
             handlers=handlers,
@@ -1552,7 +1558,8 @@ class Manager(Worker): # NOQA
             return False
 
         # 写入 unit 和等待 systemctl 都是同步操作。
-        if not await self._ioloop.run_in_executor(None, open_service, child_config, self.getAddr()):
+        parent_addr = self.getAddr() if not self._config.parent else ""
+        if not await self._ioloop.run_in_executor(None, open_service, child_config, parent_addr):
             self.eLog(f"failed to start child {child_config}!")
             return False
 
@@ -1637,7 +1644,8 @@ class Manager(Worker): # NOQA
 
         old_pid = _service_pid(get_service_status(child_id))
 
-        if not upgrade_service(child_config, self.getAddr()):
+        parent_addr = self.getAddr() if not self._config.parent else ""
+        if not upgrade_service(child_config, parent_addr):
             self.eLog(f"Failed to upgrade child {child_id}")
             return False
 

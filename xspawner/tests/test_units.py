@@ -34,8 +34,8 @@ class UnitGenerationTests(unittest.TestCase):
         self.assertIn("TimeoutStopSec=30", text)
 
     def test_child_unit_receives_parent_proxy_address(self):
-        text = generate_service_file(_config(), "http://xspawner.lan:8000/proxy/admin2")
-        self.assertIn('Environment="XSPAWNER_PARENT_ADDR=http://xspawner.lan:8000/proxy/admin2"', text)
+        text = generate_service_file(_config(), "http://xspawner.lan:8000")
+        self.assertIn('Environment="XSPAWNER_PARENT_ADDR=http://xspawner.lan:8000"', text)
 
     def test_root_service_after_network(self):
         text = generate_service_file(_config(parent=""))

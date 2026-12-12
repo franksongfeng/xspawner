@@ -1,8 +1,8 @@
 # HTTP 路由参考
 
-`Administrator` 继承 `Manager`，`Manager` 继承 `Worker`。下表按实现类列出项目内置路由。Administrator 提供三组路由，Manager 提供 Manager 和 Worker 两组路由。插件可以注册额外的 API 和页面。路由表在进程内共享，已加载插件的路由会在实例启动时挂载。
+`Administrator` 继承 `Manager`，`Manager` 继承 `Worker`。`Worker` 和 `Manager` 是基类，服务必须由具体子类创建。下表按实现类列出项目内置路由。插件可以注册额外的 API 和页面。路由表在进程内共享，已加载插件的路由会在实例启动时挂载。
 
-根服务的入口为 `<scheme>://<host>:<port>/`。根服务启用 TLS 并成功加载证书和私钥时使用 `https`，默认使用 `http`。对子服务发起请求时，将下表中的 path 接在父服务地址的 `/proxy/<id>` 后。
+根服务的入口为 `<scheme>://<host>:<port>/`。根服务启用 TLS 并成功加载证书和私钥时使用 `https`，默认使用 `http`。对子服务发起外部请求时，将下表中的 path 接在根服务地址的 `/proxy/<id>` 后。
 
 ## Worker
 
@@ -13,11 +13,16 @@
 | `/static/<path>` | GET、HEAD | 读取当前插件 `static/` 目录中的文件。 |
 | `/get_config` | GET、POST、OPTIONS | 返回当前实例的 `Config`。POST 请求体可传 `{}`。 |
 | `/get_info` | GET、POST、OPTIONS | 返回配置、对外地址 `addr`、进程号 `pid`、版本和启动时间等信息。POST 请求体可传 `{}`。 |
-| `/proxy/<id>`、`/proxy/<id>/<path>` | GET、POST、PUT、DELETE、PATCH、HEAD、OPTIONS | 将请求转发到当前实例已登记的子服务。GET 支持 WebSocket 升级。也可转发 SSE。 |
+
+## 根服务代理
+
+| Path | HTTP 方法 | 用途 |
+| --- | --- | --- |
+| `/proxy/<id>`、`/proxy/<id>/<path>` | GET、POST、PUT、DELETE、PATCH、HEAD、OPTIONS | 将请求转发到根服务直接登记的子服务。GET 支持 WebSocket 升级。也可转发 SSE。 |
 
 代理会去掉当前一级 `/proxy/<id>` 前缀，并保留后续路径和查询参数。访问子服务首页的普通 GET 或 HEAD 请求会重定向到带末尾斜杠的路径。未登记的子服务返回 `404`，无法连接子服务时返回 `502`。
 
-例如，`GET /proxy/demo/ping` 请求子服务 `demo` 的 `/ping`，`GET /proxy/demo/proxy/job/get_info` 请求 `demo` 的子服务 `job` 的 `/get_info`。
+例如，`GET /proxy/demo/ping` 请求根服务的子服务 `demo` 的 `/ping`。子服务创建的下级服务只可通过本机监听端口访问。
 
 ## Manager
 
