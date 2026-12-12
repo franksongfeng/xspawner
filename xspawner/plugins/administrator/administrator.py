@@ -34,7 +34,6 @@ from xspawner.xspawner import (
     PluginDependencyError, Manager, UiHandler, _get_script_requirements,
     _install_requirements,
 )
-from xspawner.store import is_config_data #NOQA
 from xspawner.log import LEVELS #NOQA
 from xspawner.misc import trim_code, filter_logs, delete_file, get_similar_cls, is_port_used # NOQA
 from xspawner.constants import * # NOQA
@@ -110,7 +109,7 @@ class Administrator(Manager): # NOQA
             data = self._config._asdict()
         else:
             value = await self.getChildConfig(srv_id)
-            if not is_config_data(value):
+            if value is None:
                 toast(f'服务 {srv_id} 不存在', color='error')
                 return
             child_addr = self.getLocalAddr(value.get("port"))
@@ -383,20 +382,14 @@ class Administrator(Manager): # NOQA
         self.iLog(f"srvapp: {srvapp}")
 
         # start child and get its pid
-        child_config = {
-            "id": srvname,
-            "plugin": srvapp,
-            "host": self._config.host,
-            "port": srvport,
-            "access": self._config.access,
-            "parent": self._config.id,
-            "log": True,
-            "severity": srvseverity,
-            "ssl": self._config.ssl,
-            "certfile": self._config.certfile,
-            "keyfile": self._config.keyfile,
-            "additional": additional_raw
-        }
+        child_config = self._make_child_config(
+            id=srvname,
+            plugin=srvapp,
+            port=srvport,
+            log=True,
+            severity=srvseverity,
+            additional=additional_raw,
+        )._asdict()
 
         res = await self._start_child(None, child_config)
 
@@ -473,7 +466,7 @@ class Administrator(Manager): # NOQA
             put_error("请上传插件源码")
             return
         value = await self.getChildConfig(srv_id)
-        if not is_config_data(value):
+        if value is None:
             put_error("服务 {} 的登记信息不存在".format(srv_id))
             return
         plugin = value.get("plugin") or ""
@@ -573,7 +566,7 @@ class Administrator(Manager): # NOQA
             return
 
         value = await self.getChildConfig(data["id"])
-        if not is_config_data(value):
+        if value is None:
             put_error("Service '{}' not found".format(data["id"]))
             return
 

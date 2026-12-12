@@ -59,6 +59,28 @@ if ! [[ "${ROOT_ID}" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$ ]]; then
     echo "invalid administrator instance ID: ${ROOT_ID}" >&2
     exit 1
 fi
+
+SCHEME=http
+tls_args=()
+if [ "${XSPAWNER_SSL:-false}" = "true" ]; then
+    CERTFILE="${XSPAWNER_CERTFILE:-}"
+    KEYFILE="${XSPAWNER_KEYFILE:-}"
+    if [[ "$CERTFILE" != /* || "$KEYFILE" != /* ]] \
+        || [ ! -f "$CERTFILE" ] || [ ! -r "$CERTFILE" ] \
+        || [ ! -f "$KEYFILE" ] || [ ! -r "$KEYFILE" ]; then
+        echo "XSPAWNER_SSL=true requires absolute paths to readable XSPAWNER_CERTFILE and XSPAWNER_KEYFILE files" >&2
+        exit 1
+    fi
+    SCHEME=https
+    tls_args=(
+        --volume "$CERTFILE:/opt/xspawner/certs/root.crt:ro"
+        --volume "$KEYFILE:/opt/xspawner/certs/root.key:ro"
+        --env XSPAWNER_SSL=true
+        --env XSPAWNER_CERTFILE=/opt/xspawner/certs/root.crt
+        --env XSPAWNER_KEYFILE=/opt/xspawner/certs/root.key
+    )
+fi
+
 # ── 1. 所有集群共用的镜像 ─────────────────────────────────────────────────
 # 默认：本地没有 XSPAWNER_IMAGE 时用 ./deploy/build.sh 构建。
 # XSPAWNER_PULL=true   本地没有时从镜像仓库拉取（XSPAWNER_IMAGE 需为仓库引用）
@@ -144,6 +166,7 @@ docker run -d \
     --tmpfs /tmp \
     --restart unless-stopped \
     "${env_args[@]}" \
+    "${tls_args[@]}" \
     --volume "${PLUGIN_VOLUME}:/opt/xspawner/xspawner/plugins" \
     --volume "${DATA_VOLUME}:/data" \
     "${IMAGE}" >/dev/null
@@ -154,4 +177,4 @@ echo "  container : ${NAME}"
 echo "  host      : ${HOST}"
 echo "  root port : ${ROOT_PORT}"
 echo "  access    : ${ACCESS}"
-echo "  UI        : http://${HOST}:${ROOT_PORT}/"
+echo "  UI        : ${SCHEME}://${HOST}:${ROOT_PORT}/"

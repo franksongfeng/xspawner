@@ -20,7 +20,7 @@ import requests
 import tornado.gen
 import tornado.process
 
-from xspawner.constants import CLUSTER, Config, LOCAL_DB, LOCAL_DB_URL, LOG_FILE
+from xspawner.constants import CLUSTER, Config, LOCAL_DB, LOCAL_DB_URL, LOG_FILE, local_service_config
 from xspawner.log import Log
 
 
@@ -249,18 +249,12 @@ def upgrade_service(config: Config, parent_addr: str = "") -> bool:
 
     有 socket activation 时只 restart service，socket 单元保持监听，
     重启窗口内的新连接由内核队列接住，不会 connection refused。
-    旧部署（没有 socket 单元）会先停服务再补 socket，属于一次性迁移。
+    未启动 socket 单元时会先停服务，再启动 socket 单元。
     """
     service_name = unit_name(config.id)
     logger.info(f"upgrade_service BEG {service_name}")
     try:
-        os.makedirs(SERVICE_DIR, exist_ok=True)
-        service_path = f"{SERVICE_DIR}/{service_name}.service"
-        socket_path = f"{SERVICE_DIR}/{service_name}.socket"
-        with open(service_path, 'w') as f:
-            f.write(generate_service_file(config, parent_addr))
-        with open(socket_path, 'w') as f:
-            f.write(generate_socket_file(config))
+        _write_service_units(local_service_config(config), parent_addr)
 
         if not reload_systemd():
             logger.error("Failed to reload systemd!")
@@ -333,12 +327,11 @@ def get_exec_cmd(config: Config) -> str:
     cmd_parts.extend(["--access", shlex.quote(config.access)])
     cmd_parts.extend(["--log", "--severity", shlex.quote(config.severity)])
 
-    if config.ssl:
-        cmd_parts.extend(["--ssl"])
-
-    if config.certfile and config.keyfile:
-        cmd_parts.extend(["--certfile", shlex.quote(config.certfile),
-                          "--keyfile", shlex.quote(config.keyfile)])
+    if not config.parent and config.ssl:
+        cmd_parts.append("--ssl")
+        if config.certfile and config.keyfile:
+            cmd_parts.extend(["--certfile", shlex.quote(config.certfile),
+                              "--keyfile", shlex.quote(config.keyfile)])
 
     additional = getattr(config, "additional", "") or ""
     if additional:
@@ -405,12 +398,22 @@ def generate_socket_file(config: Config) -> str:
     part_of = ""
     if config.parent:
         part_of = "PartOf={}.service\n".format(unit_name(config.parent))
-    listen = "{}:{}".format(config.access or "0.0.0.0", config.port)
+    listen = f"{config.access or '0.0.0.0'}:{config.port}"
     return SOCKET_TMPL.format(
         unit_name(config.id), part_of, listen, unit_name(config.id))
 
+
+def _write_service_units(config: Config, parent_addr: str) -> None:
+    os.makedirs(SERVICE_DIR, exist_ok=True)
+    name = unit_name(config.id)
+    with open(f"{SERVICE_DIR}/{name}.service", "w") as service_file:
+        service_file.write(generate_service_file(config, parent_addr))
+    with open(f"{SERVICE_DIR}/{name}.socket", "w") as socket_file:
+        socket_file.write(generate_socket_file(config))
+
+
 def _unit_belongs_to(service_path: str, config: Config) -> bool:
-    """防御：unit 已存在时，校验 host/port/WorkingDirectory 是否与本 Config 一致。"""
+    """核对现有单元的服务身份、地址和工作目录。"""
     try:
         with open(service_path) as f:
             content = f.read()
@@ -420,15 +423,20 @@ def _unit_belongs_to(service_path: str, config: Config) -> bool:
     if not m:
         return False
     line = m.group(0)
-    host_ok = (f"--host {config.host}" in line) or \
-              (f"--host {shlex.quote(config.host)}" in line)
-    port_ok = f"--port {config.port}" in line
+    id_ok = f" --id {shlex.quote(config.id)} " in line
+    host_ok = f" --host {shlex.quote(config.host)} " in line
+    port_ok = f" --port {config.port} " in line
+    parent_ok = (
+        f" --parent {shlex.quote(config.parent)} " in line if config.parent
+        else " --parent " not in line
+    )
     work_dir = os.getcwd()
     wd_ok   = f"WorkingDirectory={work_dir}" in content
-    return host_ok and port_ok and wd_ok
+    return id_ok and host_ok and port_ok and parent_ok and wd_ok
 
 
 def open_service(config: Config, parent_addr: str = "") -> bool:
+    config = local_service_config(config)
     logger.info(f"open_service BEG {config}")
     service_name = unit_name(config.id)
     service_path = f"{SERVICE_DIR}/{service_name}.service"
@@ -436,20 +444,13 @@ def open_service(config: Config, parent_addr: str = "") -> bool:
     # 防御：已存在但不属于本 Config 时拒绝覆盖
     if os.path.exists(service_path) and not _unit_belongs_to(service_path, config):
         logger.error(
-            f"Unit {service_name}.service exists with different host/port; "
+            f"Unit {service_name}.service exists with different service settings; "
             f"refusing to overwrite."
         )
         return False
 
     try:
-        os.makedirs(SERVICE_DIR, exist_ok=True)
-        service_path = f"{SERVICE_DIR}/{service_name}.service"
-        socket_path = f"{SERVICE_DIR}/{service_name}.socket"
-        with open(service_path, 'w') as f:
-            f.write(generate_service_file(config, parent_addr))
-        with open(socket_path, 'w') as f:
-            f.write(generate_socket_file(config))
-        logger.info(f"Wrote unit files {service_path}, {socket_path};")
+        _write_service_units(config, parent_addr)
 
         # 先停旧服务再停旧 socket：旧版本服务可能直接占用端口，
         # 必须先释放端口，新的 socket 单元才能 bind。

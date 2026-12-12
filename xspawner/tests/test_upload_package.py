@@ -161,6 +161,10 @@ class UploadPackageTests(AsyncTestCase):
     @gen_test
     async def test_start_page_installs_renamed_zip_under_its_package_name(self):
         srv = _administrator()
+        srv._config = srv._config._replace(
+            access="0.0.0.0", ssl=True, certfile="root.crt", keyfile="root.key",
+        )
+        srv._scheme = "https"
         srv.getChildConfig = mock.AsyncMock(return_value=None)
         srv._start_child = mock.AsyncMock(return_value=True)
         srv._test_child = mock.AsyncMock(return_value=True)
@@ -182,7 +186,13 @@ class UploadPackageTests(AsyncTestCase):
 
         srv.getChildConfig.assert_awaited_once_with("child")
         load_class.assert_called_once_with("demo")
-        self.assertEqual(srv._start_child.await_args.args[1]["plugin"], "demo")
+        child = srv._start_child.await_args.args[1]
+        self.assertEqual(child["plugin"], "demo")
+        self.assertEqual(
+            (child["host"], child["access"], child["ssl"], child["certfile"], child["keyfile"]),
+            ("127.0.0.1", "127.0.0.1", False, "", ""),
+        )
+        self.assertEqual(set(child), set(xs.Config._fields))
         self.assertTrue(os.path.isfile(os.path.join(self.tmp, "demo", "__init__.py")))
         ui["put_error"].assert_not_called()
         ui["put_success"].assert_called_once()

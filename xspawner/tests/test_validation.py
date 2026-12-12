@@ -178,18 +178,43 @@ def _bare_server(config=None):
 
 @unittest.skipIf(xs is None, SKIP_REASON)
 class WorkerAddressTests(unittest.TestCase):
-    def test_root_with_legacy_ssl_flag_uses_http(self):
-        srv = _bare_server(_make_config(ssl=True))
+    def test_root_without_tls_uses_http(self):
+        srv = _bare_server()
         self.assertEqual(srv.getAddr(), "http://example.com:8000")
         self.assertEqual(srv.getLocalAddr(), "http://127.0.0.1:8000")
 
+    def test_tls_root_connects_to_children_over_http(self):
+        ssl_context = object()
+        for host in ("example.com", "192.168.1.10"):
+            with self.subTest(host=host), mock.patch.object(xs, "Log"), \
+                    mock.patch.object(xs, "set_store_logger"), \
+                    mock.patch.object(xs, "getSSLContext", return_value=ssl_context), \
+                    mock.patch.object(xs.tornado.httpserver, "HTTPServer") as server:
+                srv = xs.Worker(_make_config(
+                    host=host, access="0.0.0.0", ssl=True, certfile="root.crt", keyfile="root.key",
+                ))
+                self.assertIs(server.call_args.kwargs["ssl_options"], ssl_context)
+                self.assertEqual(srv.getConfig().access, "0.0.0.0")
+                self.assertEqual(srv.getAddr(), f"https://{host}:8000")
+                self.assertEqual(srv.getLocalAddr(), "https://127.0.0.1:8000")
+                self.assertEqual(srv.getLocalAddr(8002), "http://127.0.0.1:8002")
+
     def test_child_uses_parent_proxy_address(self):
-        srv = _bare_server(_make_config(id="job", parent="demo", port=8002))
-        with mock.patch.dict(os.environ, {
+        with mock.patch.object(xs, "Log"), mock.patch.object(xs, "set_store_logger"), \
+                mock.patch.object(xs.tornado.httpserver, "HTTPServer") as server, \
+                mock.patch.dict(os.environ, {
             "XSPAWNER_PARENT_ADDR": "https://xspawner.lan:8000/proxy/demo",
         }):
+            srv = xs.Worker(_make_config(
+                id="job", parent="demo", port=8002, access="0.0.0.0",
+                ssl=True, certfile="root.crt", keyfile="root.key",
+            ))
             self.assertEqual(srv.getAddr(), "https://xspawner.lan:8000/proxy/demo/proxy/job")
             self.assertEqual(srv.getLocalAddr(), "http://127.0.0.1:8002")
+            config = srv.getConfig()
+            self.assertEqual((config.host, config.access), ("127.0.0.1", "127.0.0.1"))
+            self.assertEqual((config.ssl, config.certfile, config.keyfile), (False, "", ""))
+            self.assertNotIn("ssl_options", server.call_args.kwargs)
 
 
 @unittest.skipIf(xs is None, SKIP_REASON)
@@ -236,6 +261,21 @@ class StartChildTests(AsyncTestCase):
         open_mock.assert_not_called()
 
     @gen_test
+    async def test_child_lookups_only_return_valid_configurations_for_this_parent(self):
+        child = _make_config(id="child", parent="admin")._asdict()
+        self.srv.getValues.return_value = {
+            "registered": child,
+            "other-parent": dict(child, id="other", parent="elsewhere"),
+            "invalid-id": dict(child, id="../invalid"),
+            "self": dict(child, id="admin"),
+            "incomplete": {"id": "incomplete", "parent": "admin"},
+        }
+        self.assertEqual(await self.srv.getChildConfigs(), {"child": child})
+        self.assertEqual(await self.srv.getChildConfig("child"), child)
+        for child_id in ("other", "../invalid", "admin", "incomplete"):
+            self.assertIsNone(await self.srv.getChildConfig(child_id))
+
+    @gen_test
     async def test_invalid_id_is_rejected_before_lookup(self):
         for bad in ("../evil", "a/b", "", "管理员", "a" * 65):
             rt, open_mock = await self._start({"id": bad})
@@ -245,14 +285,15 @@ class StartChildTests(AsyncTestCase):
 
     @gen_test
     async def test_full_config_can_create_child(self):
-        data = _make_config(id="child1", port=8101, parent="admin")._asdict()
+        expected = _make_config(id="child1", host="127.0.0.1", port=8101, parent="admin")
+        data = dict(expected._asdict(), parent="another", host="example.com", access="0.0.0.0",
+                    ssl=True, certfile="root.crt", keyfile="root.key")
         rt, open_mock = await self._start(data)
         self.assertEqual(rt, {"id": "child1", "pid": 321})
-        open_mock.assert_called_once()
-        self.assertEqual(open_mock.call_args[0][0].id, "child1")
+        open_mock.assert_called_once_with(expected, "http://example.com:8000")
         key, value, agg = self.srv.addValue.await_args.args
         self.assertEqual(UUID(key).version, 4)
-        self.assertEqual(value, data)
+        self.assertEqual(value, expected._asdict())
         self.assertEqual(agg, "Children")
         self.srv.getValues.assert_awaited_with(agg="Children")
 
@@ -296,7 +337,7 @@ class StartChildTests(AsyncTestCase):
 
     @gen_test
     async def test_failed_registration_requires_matching_readback(self):
-        data = _make_config(id="child1", port=8101, parent="admin")._asdict()
+        data = _make_config(id="child1", host="127.0.0.1", port=8101, parent="admin")._asdict()
         for registered in (None, dict(data, port=8102), data):
             with self.subTest(registered=registered):
                 result, _ = await self._start(
@@ -322,6 +363,7 @@ class StartChildTests(AsyncTestCase):
             {"plugin": "a-b"},
             {"port": 0},
             {"port": 70000},
+            {"port": 8000},
         ):
             fields = {"id": "child3", "port": 8103}
             fields.update(overrides)
@@ -476,11 +518,19 @@ class DeployChildValidationTests(AsyncTestCase):
 
     @gen_test
     async def test_no_cleanup_on_success(self):
+        self.srv._config = _make_config(
+            access="0.0.0.0", ssl=True, certfile="root.crt", keyfile="root.key",
+        )
+        self.srv._scheme = "https"
         self.srv._start_child = mock.AsyncMock(
             return_value={"id": "child", "pid": 1})
         rt = await self.srv._deploy_child(
             None, b"x=1", "ok.py", {"id": "child", "port": "9000"})
         self.assertTrue(rt)
+        value = self.srv.addValue.await_args.args[1]
+        self.assertEqual(value, _make_config(
+            id="child", plugin="ok", host="127.0.0.1", port=9000, parent="admin",
+        )._asdict())
         self.srv.delValue.assert_not_awaited()
 
 

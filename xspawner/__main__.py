@@ -29,7 +29,6 @@ if __name__ == '__main__':
 
     srv_cls = get_similar_cls("{}.{}".format(PLUGIN_PKG, args.plugin), 'Manager', 1)
     if srv_cls:
-        cmd_args = vars(args)
-        srv_cls.getInstance(config=Config(**cmd_args)).start()
+        srv_cls.getInstance(config=Config(**vars(args))).start()
     else:
         sys.exit("Err: the plugin {} is not found!".format(args.plugin))

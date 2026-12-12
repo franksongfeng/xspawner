@@ -107,17 +107,21 @@ class PostAsyncTimeoutTests(AsyncTestCase):
         self.assertEqual(len(attempts), 2)
 
     @gen_test
-    async def test_wait_http_ready_skips_old_pid(self):
+    async def test_wait_http_ready_skips_other_services_and_old_pid(self):
         srv = object.__new__(xs.Manager)
         srv._logger = _NullLogger()
-        srv.postJson = mock.AsyncMock(side_effect=[{"pid": 1}, {"pid": 2}])
+        srv.postJson = mock.AsyncMock(side_effect=[
+            {"id": "other", "pid": 2},
+            {"id": "child", "pid": 1},
+            {"id": "child", "pid": 2},
+        ])
         with mock.patch.object(xs, "get_service_status", return_value={}) as status, \
                 mock.patch.object(xs.tornado.gen, "sleep", new=mock.AsyncMock()):
             info = await srv._wait_http_ready(
                 "http://127.0.0.1:8000", timeout=5, exclude_pid=1, service_id="child")
         status.assert_any_call("child")
         self.assertEqual(info.get("pid"), 2)
-        self.assertEqual(srv.postJson.await_count, 2)
+        self.assertEqual(srv.postJson.await_count, 3)
 
 
 if __name__ == "__main__":

@@ -110,6 +110,16 @@ class ProxyTests(AsyncHTTPTestCase):
         self.assertEqual(response.code, 200)
         self.assertEqual(response.headers.get_list("Set-Cookie"), COOKIES)
 
+    def test_proxy_always_uses_http_upstream(self):
+        self.child_config.update(ssl=True, certfile="root.crt", keyfile="root.key")
+        response = self.fetch("/proxy/child/upstream")
+        self.assertEqual(response.code, 200)
+
+    def test_child_home_redirect_preserves_proxy_chain_and_query(self):
+        response = self.fetch("/proxy/child/proxy/child?tag=a%26b", follow_redirects=False)
+        self.assertEqual(response.code, 302)
+        self.assertEqual(response.headers["Location"], "child/?tag=a%26b")
+
     def test_redirect_is_forwarded_without_following_it(self):
         response = self.fetch("/proxy/child/redirect", follow_redirects=False)
         self.assertEqual(response.code, 302)

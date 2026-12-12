@@ -315,7 +315,7 @@ sudo systemctl restart docker
 
 同一宿主机上的集群名须唯一，由小写英文字母、数字和下划线组成。不同集群可以重复使用逻辑服务 ID，根服务和子服务的监听端口须避免冲突。
 
-从旧版本升级时，备份并保留原数据卷和插件卷。重建容器后使用新入口，按原逻辑 ID 调用 `/start_child` 恢复已登记的子服务和它们的代理地址。
+切换到根服务终止 TLS 的部署方式后，按需重新创建子服务。
 
 旧集群名若含大写字母、连字符或点号，请先用原部署版本的脚本备份，再以合法的新名字部署。恢复 SQLite 备份时使用新集群名作为数据库文件名。
 
@@ -323,11 +323,20 @@ sudo systemctl restart docker
 
 ## 6. 局域网访问
 
-根服务使用部署时指定的局域网 IP 或域名和端口，例如 `http://192.168.1.10:8000/`。部署脚本默认监听 `0.0.0.0`，子服务监听地址须允许父服务通过回环接口连接。
+根服务使用部署时指定的局域网 IP 或域名和端口，例如 `http://192.168.1.10:8000/`。部署脚本让根服务默认监听 `0.0.0.0`，子服务只监听 `127.0.0.1`，各自使用独立端口。
 
 根服务和子服务在同一台主机上监听不同端口。客户端使用同一个主机名和根服务端口。例如，访问 `http://192.168.1.10:8000/proxy/demo/ping` 时，父服务通过回环接口将请求转发到 `demo` 监听端口上的 `/ping`。多级子服务逐层追加路径，例如 `/proxy/demo/proxy/job/`。子服务的 `getAddr()` 与 `POST /get_info` 的 `addr` 字段提供同一代理地址。内置代理支持 HTTP、SSE 和 WebSocket。详见[子服务代理](xspawner/docs/TD.md#子服务代理)。
 
-如需直接提供 HTTPS，可用 `docker run` 启动容器，同时挂载证书和私钥，并传入 `XSPAWNER_SSL=true`、`XSPAWNER_CERTFILE` 和 `XSPAWNER_KEYFILE`。入口使用 `https://<host>:<root-port>/`。
+需要 HTTPS 时，将根服务证书和私钥的宿主机绝对路径传给部署脚本。脚本以只读方式挂载这两个文件。
+
+```bash
+XSPAWNER_SSL=true \
+XSPAWNER_CERTFILE=/srv/xspawner/tls/fullchain.pem \
+XSPAWNER_KEYFILE=/srv/xspawner/tls/privkey.pem \
+    ./deploy/cluster.sh default xspawner.lan 8000
+```
+
+根 Administrator 终止 TLS。客户端通过 `<scheme>://<host>:<port>/` 访问根服务，通过 `<scheme>://<host>:<port>/proxy/<id>` 访问子服务。`<host>` 可以是域名或 IP。启用 TLS 时，证书须覆盖客户端使用的域名或 IP，两种入口均使用 HTTPS。根服务到子服务的 HTTP、SSE 和 WebSocket 连接均使用回环接口。直接用 `docker run` 部署时，自行挂载文件并把这两个环境变量设为容器内路径。
 
 ## 7. 环境变量
 
@@ -341,14 +350,14 @@ sudo systemctl restart docker
 | `XSPAWNER_HOST` | `127.0.0.1` | 对外域名或 IP |
 | `XSPAWNER_PORT` | `8000` | 根 administrator 监听端口 |
 | `XSPAWNER_ACCESS` | `0.0.0.0` | 服务监听地址 |
-| `XSPAWNER_SSL` | `false` | 直接用 `docker run` 时启用服务自身的 TLS，须同时提供证书和私钥 |
+| `XSPAWNER_SSL` | `false` | 在根服务启用 TLS，须同时提供证书和私钥 |
 | `XSPAWNER_LOG` | `false` | 是否启用日志。`cluster.sh` 默认传入 `true` |
 | `XSPAWNER_SEVERITY` | `info` | 日志级别 |
 | `XSPAWNER_DATA_DIR` | `/data` | 数据库、日志、备份所在目录 |
 | `XSPAWNER_LIBS` | 空 | 启动时额外安装的 pip 包，逗号分隔 |
 | `XSPAWNER_ADDITIONAL` | 空 | 原样传给根 administrator 的附加字符串 |
 | `XSPAWNER_PARENT` | 空 | 直接用 `docker run` 启动时可指定上级实例 ID |
-| `XSPAWNER_CERTFILE` / `XSPAWNER_KEYFILE` | 空 | 直接用 `docker run` 启动时传入的一对证书和私钥路径，需自行挂载文件 |
+| `XSPAWNER_CERTFILE` / `XSPAWNER_KEYFILE` | 空 | 根服务的证书和私钥。使用 `cluster.sh` 时填写宿主机绝对路径，使用 `docker run` 时填写挂载后的容器内路径 |
 
 以下选项由 Python 服务进程读取。当前容器入口脚本未将它们传入 systemd 服务环境，仅在 `cluster.sh` 或 `docker run` 中设置这些变量时，服务仍使用下表中的默认值。
 
@@ -465,6 +474,7 @@ curl -sS -X POST -H 'Content-Type: application/json' \
 
 ## 10. 安全与限制
 
+- **管理入口**：管理页面和 API 没有内置身份认证，`/debug` 支持执行 Python。只允许可信设备访问根服务端口。
 - **systemd 需要特权**：容器以 `--privileged --cgroupns=host` 运行，systemd 才能作为 PID 1 管理 unit，等价于宿主机 root。只运行可信插件和代码。
 - **不再挂载 Docker socket**：集群内的 administrator 子服务也是同一个容器里的 systemd 服务，不再需要 Docker CLI 或 `/var/run/docker.sock`。
 - **仓库凭据**：`push.sh` / `pull.sh` 只从环境变量或密码文件读取凭据，不写命令行；`docker login` 会把凭据以 base64 存进 `~/.docker/config.json`，共用机器上建议配置 credential helper，或用完执行 `docker logout <registry>`。

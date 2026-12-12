@@ -51,6 +51,35 @@ class UnitGenerationTests(unittest.TestCase):
         self.assertIn("Service=cluster1-demo.service", text)
         self.assertIn("PartOf=cluster1-admin.service", text)
 
+    def test_service_lifecycle_writes_http_and_loopback_for_children(self):
+        config = _config(access="0.0.0.0", ssl=True, certfile="root.crt", keyfile="root.key")
+        parent_addr = "https://xspawner.lan:8000"
+        for action in (service.open_service, service.upgrade_service):
+            with self.subTest(action=action.__name__), tempfile.TemporaryDirectory() as directory:
+                with mock.patch.object(service, "SERVICE_DIR", directory), \
+                        mock.patch.object(service, "_run_systemctl", return_value=True), \
+                        mock.patch.object(service, "get_service_status", return_value={}), \
+                        mock.patch.object(service, "socket_active", return_value=True), \
+                        mock.patch.object(service.subprocess, "run"):
+                    self.assertTrue(action(config, parent_addr))
+                unit = (Path(directory) / "cluster1-demo.service").read_text()
+                socket = (Path(directory) / "cluster1-demo.socket").read_text()
+                self.assertIn(f'Environment="XSPAWNER_PARENT_ADDR={parent_addr}"', unit)
+                self.assertIn("--host 127.0.0.1", unit)
+                self.assertIn("--access 127.0.0.1", unit)
+                self.assertNotIn("--ssl", unit)
+                self.assertNotIn("--certfile", unit)
+                self.assertNotIn("--keyfile", unit)
+                self.assertIn("ListenStream=127.0.0.1:9001", socket)
+
+    def test_existing_child_unit_matches_service_identity_and_parent(self):
+        config = _config()
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "cluster1-demo.service"
+            path.write_text(generate_service_file(config))
+            self.assertTrue(service._unit_belongs_to(path, config))
+            self.assertFalse(service._unit_belongs_to(path, config._replace(parent="other")))
+
     def test_socket_without_parent_has_no_partof(self):
         text = generate_socket_file(_config(parent=""))
         self.assertNotIn("PartOf=", text)

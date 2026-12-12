@@ -77,13 +77,13 @@ flowchart TD
 
 ### 子服务代理
 
-`Worker.__init__` 注册 `/proxy/<child-id>/` 及其子路径。代理在当前服务 Store 的 `Children` 分组内按 `value.id` 查找目标，从登记的服务配置读取端口，再连接本机 `127.0.0.1`。目标配置同时启用 `ssl` 并提供 `certfile` 和 `keyfile` 时，代理通过 TLS 连接子服务。
+`Worker.__init__` 注册 `/proxy/<child-id>/` 及其子路径。代理在当前服务 Store 的 `Children` 分组内按 `value.id` 查找目标，从登记的服务配置读取端口，再通过 HTTP 或 WebSocket 连接本机 `127.0.0.1`。子服务的 systemd socket 只绑定回环地址。
 
 同一集群的根服务和子服务运行在同一台主机，各用一个监听端口。根服务的 `getAddr()` 返回其局域网地址，例如 `http://192.168.1.10:8000`。子服务通过同一主机名和根服务端口访问，例如 `http://192.168.1.10:8000/proxy/demo/`。如果 `demo` 监听 `9001`，代理连接 `127.0.0.1:9001`。
 
 启动和热升级子服务时，父服务通过 `parent_addr` 将自己的完整地址写入子服务 systemd 单元的 `XSPAWNER_PARENT_ADDR`。子服务的 `getAddr()` 在该地址上追加 `/proxy/<id>`，返回值也用于 `POST /get_info` 的 `addr` 字段。多级子服务逐层追加路径，例如 `/proxy/demo/proxy/job`。根单元可以省略 `parent_addr`。子服务单元未设置父地址时，`getAddr()` 使用该子服务配置中的主机名和监听端口。管理进程间的健康检查使用回环地址。
 
-内置代理移除 `/proxy/<child-id>` 前缀，保留剩余路径和查询参数。例如，`/proxy/demo/items?tag=a` 转发为 `/items?tag=a`。访问子服务首页时使用 `/proxy/demo/`，使页面中的相对链接解析到子服务路径。子服务配置不存在时返回 `404`，无法连接上游时返回 `502`。
+内置代理移除 `/proxy/<child-id>` 前缀，保留剩余路径和查询参数。例如，`/proxy/demo/items?tag=a` 转发为 `/items?tag=a`。访问子服务首页时，代理会将普通 GET 或 HEAD 请求从 `/proxy/demo` 重定向到 `/proxy/demo/`，使相对链接解析到子服务路径。子服务配置不存在时返回 `404`，无法连接上游时返回 `502`。
 
 同一条路由处理普通 HTTP、SSE 和 WebSocket。SSE 在上游连接保持打开时逐块发送。WebSocket 由子服务校验来源并协商子协议，握手成功后在两端转发文本、二进制消息和关闭码。内置 HTTP 转发受所用 Tornado 版本的 HTTP/1.x 解析能力约束，例如 Tornado 6.4 对分块扩展和尾部字段的限制。
 
@@ -129,6 +129,8 @@ XSPAWNER_CLUSTER=default /opt/venv/bin/python -u -m xspawner --id admin --plugin
 
 `POST /get_children` 返回当前服务登记的子服务逻辑 ID。启动已登记的子服务可调用 `POST /start_child`，请求体为 `{"id": "<child-id>"}`。创建尚未登记的子服务时，向该接口提交包含当前 `Config` 全部字段的请求体。
 
+根服务与子服务共用 `Config`。登记新建子服务时固定设置 `host="127.0.0.1"`、`access="127.0.0.1"`、`ssl=False`、`certfile=""` 和 `keyfile=""`。子服务的对外地址由父服务的完整代理地址生成。
+
 | 操作 | 命令 |
 | --- | --- |
 | 部署 / 更新集群 | `./deploy/cluster.sh <cluster> <host> <root-port>` |
@@ -158,16 +160,16 @@ XSPAWNER_CLUSTER=default /opt/venv/bin/python -u -m xspawner --id admin --plugin
 | `additional` | `XSPAWNER_ADDITIONAL` |
 
 - `id` 是服务实例标识，`plugin` 是插件名称。
-- `host` 是对外域名或 IP，`port` 是服务监听端口。
+- `host` 是服务配置的主机名或 IP，`port` 是服务监听端口。根服务使用 `host` 生成对外地址。
 - `access` 是服务绑定的监听地址。`0.0.0.0` 监听所有 IPv4 接口，`127.0.0.1` 只监听回环接口。
 - `parent` 是启动当前服务的上级实例 ID。
 - `log` 控制是否记录日志，`severity` 指定日志级别。
-- `ssl` 与 `certfile`、`keyfile` 一起启用监听端口上的 HTTPS。默认使用 HTTP。
+- 根服务同时配置 `ssl`、`certfile` 和 `keyfile` 时，在根端口终止 TLS。客户端用同一域名或 IP 和端口访问根服务及其 `/proxy/<id>/`，证书须覆盖该域名或 IP。默认入口使用 HTTP。
 
 | 部署方式 | 示例入口 | 本地后端 |
 | --- | --- | --- |
 | 直接提供 HTTP | `http://192.168.1.10:8000/` | `http://127.0.0.1:8000/` |
-| 手动配置证书，直接提供 HTTPS | `https://xspawner.lan:8000/` | HTTPS 端口 8000 |
+| 根服务终止 TLS | `https://xspawner.lan:8000/` | 子服务仍使用如 `http://127.0.0.1:9001/` 的监听地址 |
 
 ### 容器部署
 
@@ -204,7 +206,6 @@ docker --context xspawner-prod logs xspawner-default-admin
 
 ### 未来
 - Auth：完善服务的鉴权和权限
-- TLS：`internal`场景下实现 https 访问
 
 
 ### 历史样例

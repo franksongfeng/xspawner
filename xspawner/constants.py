@@ -13,6 +13,7 @@ RES_DIR_TEMP = PLUGIN_DIR + "/{}/static"
 PYTHON_MIME_TYPE = "text/x-python"
 ZIP_MIME_TYPE = "application/zip"
 CHILDREN_AGG = "Children"
+LOOPBACK_HOST = "127.0.0.1"
 
 # 运行数据目录：数据库、日志、备份等可变文件都放这里。
 # 容器部署时用 XSPAWNER_DATA_DIR=/data 挂载持久化卷；
@@ -27,4 +28,16 @@ LOCAL_DB = os.path.join(DATA_DIR, f"{CLUSTER}.db")
 LOCAL_DB_URL = "sqlite:///" + LOCAL_DB
 LOG_FILE = os.path.join(DATA_DIR, f"{CLUSTER}.log")
 
-Config = namedtuple('Config', ['id', 'plugin', 'host', 'port', 'access', 'parent', 'log', 'severity', 'ssl', 'certfile', 'keyfile', 'additional'])
+Config = namedtuple("Config", [
+    "id", "plugin", "host", "port", "access", "parent", "log", "severity",
+    "ssl", "certfile", "keyfile", "additional",
+])
+
+
+def local_service_config(config: Config) -> Config:
+    """Use loopback HTTP for managed children."""
+    if config.parent:
+        return config._replace(
+            host=LOOPBACK_HOST, access=LOOPBACK_HOST, ssl=False, certfile="", keyfile="",
+        )
+    return config

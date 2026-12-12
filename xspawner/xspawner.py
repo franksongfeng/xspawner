@@ -23,7 +23,6 @@ from contextlib import ExitStack
 import functools
 import zipfile
 import uuid
-import ssl
 import signal
 import socket
 import unittest
@@ -34,7 +33,7 @@ import re
 from urllib.parse import quote, urlparse
 import ipaddress
 from asyncio import CancelledError, create_task
-from typing import Type
+from typing import Optional, Type
 
 
 # Third Libraries
@@ -57,7 +56,8 @@ import pywebio.platform.tornado
 # Self Libraries
 from xspawner.log import Log # NOQA
 from xspawner.constants import (
-    CHILDREN_AGG, Config, LOCAL_DB_URL, LOG_FILE, PLUGIN_DIR, PLUGIN_PKG, RES_DIR_TEMP,
+    CHILDREN_AGG, Config, LOCAL_DB_URL, LOG_FILE, LOOPBACK_HOST, PLUGIN_DIR, PLUGIN_PKG, RES_DIR_TEMP,
+    local_service_config,
 )
 from xspawner.store import open_database, config_to_dict, value_to_config, is_config_data, set_store_table, Store #NOQA
 from xspawner.store import set_store_logger
@@ -598,27 +598,24 @@ class ProxyHandler(tornado.websocket.WebSocketHandler):
         if self._downstream_closed:
             self._auto_finish = False
             return
-        if not is_config_data(value):
+        if value is None:
             raise tornado.web.HTTPError(404)
-        tls = bool(value["ssl"] and value["certfile"] and value["keyfile"])
         target = self._upstream_target(rest)
+        if not websocket and self.request.method in ("GET", "HEAD") \
+                and not rest and not self.request.path.endswith("/"):
+            # 相对重定向保留浏览器地址中的各级代理前缀。
+            self.redirect(self.request.path.rsplit("/", 1)[-1] + target)
+            return
         if websocket:
-            await self._proxy_websocket(value["port"], tls, target)
+            await self._proxy_websocket(value["port"], target)
         else:
-            await self._proxy_http(worker, srv_id, value["port"], tls, target)
+            await self._proxy_http(worker, srv_id, value["port"], target)
 
-    async def _proxy_http(self, worker, srv_id, port, tls, target):
+    async def _proxy_http(self, worker, srv_id, port, target):
         client = tornado.tcpclient.TCPClient()
         response = None
         try:
-            tls_options = None
-            if tls:
-                tls_options = ssl.create_default_context()
-                tls_options.check_hostname = False
-                tls_options.verify_mode = ssl.CERT_NONE
-            self._http_stream = await client.connect(
-                "127.0.0.1", port, ssl_options=tls_options, timeout=60,
-            )
+            self._http_stream = await client.connect("127.0.0.1", port, timeout=60)
             if self._downstream_closed:
                 return
             params = tornado.http1connection.HTTP1ConnectionParameters(
@@ -659,7 +656,7 @@ class ProxyHandler(tornado.websocket.WebSocketHandler):
                 self._http_stream.close()
             client.close()
 
-    async def _proxy_websocket(self, port, tls, target):
+    async def _proxy_websocket(self, port, target):
         headers = self._forward_headers(
             "sec-websocket-key", "sec-websocket-version",
             "sec-websocket-extensions", "sec-websocket-protocol",
@@ -668,9 +665,9 @@ class ProxyHandler(tornado.websocket.WebSocketHandler):
         headers["Host"] = self.request.host
         protocols = [item.strip() for item in
                      self.request.headers.get("Sec-WebSocket-Protocol", "").split(",") if item.strip()]
-        url = f"{'wss' if tls else 'ws'}://127.0.0.1:{port}{target}"
+        url = f"ws://127.0.0.1:{port}{target}"
         request = tornado.httpclient.HTTPRequest(
-            url, headers=headers, validate_cert=False, connect_timeout=10, request_timeout=10,
+            url, headers=headers, connect_timeout=10, request_timeout=10,
         )
         try:
             self._upstream_ws = await tornado.websocket.websocket_connect(
@@ -878,6 +875,7 @@ class Worker(Workerable):
     _loop = None
     _config: Config = None
     _store: Type[Store] = Store
+    _scheme = "http"
 
     # host is external access address
     # port is internal listening port
@@ -888,8 +886,15 @@ class Worker(Workerable):
     # _instance is xspawner singleton service
 
     def __init__(self, config, **kwargs):
+        config = local_service_config(config)
         print("__init__ BEG {} {}".format(config, kwargs))
         self._config = config
+        ssl_context = None
+        if config.ssl and config.certfile and config.keyfile:
+            ssl_context = getSSLContext(config.certfile, config.keyfile)
+            if ssl_context is None:
+                raise ValueError("TLS certificate and private key files must exist")
+        self._scheme = "https" if ssl_context is not None else "http"
         self._controller = DrvHandler(self)
 
         self._fatal = False
@@ -934,16 +939,16 @@ class Worker(Workerable):
             handlers=handlers,
             default_host="127.0.0.1"
         )
-        if config.ssl and config.certfile and config.keyfile:
+        if ssl_context is not None:
             self._server = tornado.httpserver.HTTPServer(
                 app,
-                ssl_options=getSSLContext(config.certfile, config.keyfile)
+                ssl_options=ssl_context
             )
             self.iLog("httpserver is with specific ssl certification")
         else:
             self._server = tornado.httpserver.HTTPServer(
                 app,
-                xheaders=(config.access == "127.0.0.1")     # 信任来自反向代理的头信息
+                xheaders=(config.access == LOOPBACK_HOST)     # 信任来自反向代理的头信息
             )
             self.iLog("httpserver is without specific ssl certification")
         print("__init__ END")
@@ -1205,16 +1210,16 @@ class Worker(Workerable):
         if parent_addr:
             addr = ProxyHandler.child_addr(parent_addr, config.id)
         else:
-            scheme = "https" if config.ssl and config.certfile and config.keyfile else "http"
-            addr = f"{scheme}://{config.host}:{config.port}"
+            addr = f"{self._scheme}://{config.host}:{config.port}"
         self.iLog(f"getAddr END {addr}")
         return addr
 
     def getLocalAddr(self, port=None):
         self.iLog(f"getLocalAddr BEG {port}")
-        addr = "{}://127.0.0.1:{}".format(
-            "https" if self._config.ssl and self._config.certfile and self._config.keyfile else "http",
-            port if port is not None else self._config.port)
+        config = self._config
+        port = config.port if port is None else port
+        scheme = self._scheme if port == config.port else "http"
+        addr = f"{scheme}://{LOOPBACK_HOST}:{port}"
         self.iLog("getLocalAddr END")
         return addr
 
@@ -1278,9 +1283,11 @@ class Worker(Workerable):
         }
 
     async def getChildConfigs(self) -> dict:
+        """Return registered child configurations keyed by service ID."""
         return {child_id: value for child_id, (_, value) in (await self._child_records()).items()}
 
-    async def getChildConfig(self, child_id: str):
+    async def getChildConfig(self, child_id: str) -> Optional[dict]:
+        """Return the registered child configuration, or None."""
         record = (await self._child_records()).get(child_id)
         return record[1] if record else None
 
@@ -1410,6 +1417,10 @@ class Worker(Workerable):
 
 class Manager(Worker): # NOQA
 
+    def _make_child_config(self, **fields) -> Config:
+        fields["parent"] = self._config.id
+        return local_service_config(self._config._replace(**fields))
+
     async def _register_child(self, value, *, accept_existing=False):
         """登记子服务并返回 Store 主键。同一父服务的登记操作串行执行。"""
         child_id = value["id"]
@@ -1522,13 +1533,11 @@ class Manager(Worker): # NOQA
             return False
 
         value = await self.getChildConfig(child_id)
-        if is_config_data(value):
+        if value is not None:
             child_config = value_to_config(value)
         elif data.keys() == set(Config._fields):
-            # /start_child 只有 {"id": ...} 时，该 id 必须已在状态表里登记；
-            # 只有带完整 Config 字段的请求（/start、/deploy_child）才允许新建，
-            # 否则会用父服务的端口/插件拼出一个假服务写进 systemd。
-            child_config = Config(**data)._replace(parent=self._config.id)
+            # 未登记的服务必须提供完整配置。
+            child_config = self._make_child_config(**data)
         else:
             self.eLog(
                 "Failed to start child, no stored config for {} and data is incomplete"
@@ -1537,7 +1546,8 @@ class Manager(Worker): # NOQA
 
         if not is_valid_service_id(child_config.id) \
                 or not is_valid_plugin_name(child_config.plugin) \
-                or not is_valid_port(child_config.port):
+                or not is_valid_port(child_config.port) \
+                or child_config.port == self._config.port:
             self.eLog("Failed to start child, invalid config: {}".format(child_config))
             return False
 
@@ -1564,7 +1574,7 @@ class Manager(Worker): # NOQA
         # 子服务不再自己写库，由父服务（一般是 administrator）在启动成功后登记。
         # 只登记带了完整 Config 字段的请求（如 /start、/deploy_child），
         # 避免 /start_child {"id": ...} 这类部分请求把拼出来的配置写进库。
-        if not is_config_data(value):
+        if value is None:
             expected = config_to_dict(child_config)
             if not await self._register_child(expected, accept_existing=True):
                 self.eLog(f"child {child_id} is running but its registration could not be confirmed")
@@ -1614,7 +1624,7 @@ class Manager(Worker): # NOQA
             return False
 
         value = await self.getChildConfig(child_id)
-        if not is_config_data(value):
+        if value is None:
             self.eLog(f"Failed to upgrade child, no config for {child_id}")
             return False
         child_config = value_to_config(value)
@@ -1652,6 +1662,7 @@ class Manager(Worker): # NOQA
         必须等到 PID 变化，才说明新进程已经接管。
         service_id 非空时同时检查 systemd 状态；服务进入 failed 后立即返回，
         避免在插件加载失败时干等完整超时。
+        只接受与 service_id 相符的实例响应。
         """
         deadline = time.time() + timeout
         last_status_check = 0.0
@@ -1685,7 +1696,7 @@ class Manager(Worker): # NOQA
                             pass
             except Exception:
                 info = None
-            if isinstance(info, dict):
+            if isinstance(info, dict) and (service_id is None or info.get("id") == service_id):
                 if exclude_pid is None or info.get("pid") != exclude_pid:
                     return info
             await tornado.gen.sleep(0.5)
@@ -1823,8 +1834,7 @@ class Manager(Worker): # NOQA
             return False
 
 
-        child_config = self._config._replace(
-            parent=self._config.id,
+        child_config = self._make_child_config(
             plugin=plugin_id,
             id=child_id,
             port=child_port
