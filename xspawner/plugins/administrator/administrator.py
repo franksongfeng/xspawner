@@ -250,7 +250,7 @@ class Administrator(Manager): # NOQA
             {"name": "启动服务", "url": "{}/start_service".format(addr)},
             {"name": "更新服务", "url": "{}/upgrade_service".format(addr)},
             {"name": "停止服务", "url": "{}/stop_service".format(addr)},
-            {"name": "查看日志", "url": "{}/view_log".format(addr)},
+            {"name": "查看日志", "url": "{}/trace".format(addr)},
             {"name": "调试接口", "url": "{}/debug".format(addr)},
         ]
         funcs_text = "\n".join(
@@ -613,9 +613,9 @@ class Administrator(Manager): # NOQA
         self.iLog("{}::_stop_service END".format(self.__class__.__name__))
 
 
-    @UiHandler.route("/view_log")
+    @UiHandler.route("/trace")
     @config(theme="yeti")
-    async def _view_log(self):
+    async def _trace(self):
         set_env(title="查看日志", output_animation=False)
         logfile = self.getLogFile()
         if not os.path.isfile(logfile):
