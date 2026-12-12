@@ -62,7 +62,7 @@ docker run --rm --network none --entrypoint /opt/venv/bin/python xspawner:latest
 
 ## 3. 启动 administrator 集群
 
-使用本地镜像 `xspawner:latest` 启动 `default` 集群，管理入口为服务器上的 `http://127.0.0.1:8000/`。
+使用本地镜像 `xspawner:latest` 启动 `default` 集群。镜像默认启动 `administrator` 插件的 `Administrator` 类作为根服务。管理入口为 `http://127.0.0.1:8000/`，根服务直接登记的子服务通过同一端口的 `/proxy/<id>/` 访问。[HTTP 路由参考](xspawner/docs/PATH.md)
 
 ```bash
 CLUSTER=default

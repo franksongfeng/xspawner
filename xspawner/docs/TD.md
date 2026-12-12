@@ -50,7 +50,7 @@ classDiagram
 - **Workerable** 定义应用或服务的基础接口。
 - **Worker** 实现 Web 请求调度。
 - **Manager** 提供子服务和插件管理 API。
-- **Administrator** 提供子服务管理界面，页面路由包括 `/`、`/start`、`/upgrade`、`/stop`、`/trace` 和 `/debug`。
+- **Administrator** 是 `administrator` 插件提供的默认根服务类，负责子服务管理。它作为根服务运行时，还通过 `/proxy/<id>/` 代理直接登记的子服务。[HTTP 路由参考](PATH.md)
 
 `Worker` 和 `Manager` 是基类。服务实例由 `Administrator` 等具体子类创建。
 

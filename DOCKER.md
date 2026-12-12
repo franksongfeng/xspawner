@@ -12,6 +12,7 @@
 ```
 
 - **一个集群 = 一个容器**。根 administrator 和它管理的所有服务都在同一个容器内，由容器里的 systemd 管理。根 administrator 对子服务采取“静态停止绑定 + 运行时启动编排”的管理方式。
+- **默认根服务类**是 `Administrator`，由 `administrator` 插件提供，默认实例 ID 为 `admin`。根 Administrator 在同一端口提供管理页面和 `/proxy/<id>/`，并在配置证书时终止 TLS。[HTTP 路由参考](xspawner/docs/PATH.md)
 - **同一镜像可供多个集群使用**。域名、集群名、根服务名和端口在 `docker run` 时通过环境变量传入。
 - 全部用 `docker build` / `docker run` 完成，不使用 Docker Compose。
 - 基础系统默认是 **Ubuntu 20.04 / Python 3.8**，也可构建 **Ubuntu 24.04 / Python 3.12** 镜像。
@@ -346,7 +347,7 @@ XSPAWNER_KEYFILE=/srv/xspawner/tls/privkey.pem \
 |---|---|---|
 | `XSPAWNER_CLUSTER` | `default` | 集群标识，匹配 `[a-z0-9_]+`，用于容器、卷、数据库和日志命名。使用 `cluster.sh` 时由第一个位置参数指定 |
 | `XSPAWNER_ID` | `admin` | 根 administrator 实例标识 |
-| `XSPAWNER_PLUGIN` | `administrator` | 根实例插件 |
+| `XSPAWNER_PLUGIN` | `administrator` | 根实例插件，默认由 `Administrator` 类提供管理和代理。使用 `cluster.sh` 时传入 `administrator` |
 | `XSPAWNER_HOST` | `127.0.0.1` | 对外域名或 IP |
 | `XSPAWNER_PORT` | `8000` | 根 administrator 监听端口 |
 | `XSPAWNER_ACCESS` | `0.0.0.0` | 服务监听地址 |

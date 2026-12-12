@@ -1,6 +1,6 @@
 # HTTP 路由参考
 
-`Administrator` 继承 `Manager`，`Manager` 继承 `Worker`。`Worker` 和 `Manager` 是基类，服务必须由具体子类创建。下表按实现类列出项目内置路由。插件可以注册额外的 API 和页面。路由表在进程内共享，已加载插件的路由会在实例启动时挂载。
+`Administrator` 是 `administrator` 插件提供的默认根服务类。它继承 `Manager`，后者继承 `Worker`。`Worker` 和 `Manager` 是基类，服务实例由具体子类创建。下表按实现类列出项目内置路由。插件可以注册额外的 API 和页面，已加载插件的路由会在实例启动时挂载。
 
 根服务的入口为 `<scheme>://<host>:<port>/`。根服务启用 TLS 并成功加载证书和私钥时使用 `https`，默认使用 `http`。对子服务发起外部请求时，将下表中的 path 接在根服务地址的 `/proxy/<id>` 后。
 
@@ -15,6 +15,8 @@
 | `/get_info` | GET、POST、OPTIONS | 返回配置、对外地址 `addr`、进程号 `pid`、版本和启动时间等信息。POST 请求体可传 `{}`。 |
 
 ## 根服务代理
+
+默认部署由根 `Administrator` 提供代理。代理路由由根服务角色决定，`Administrator` 作为子服务运行时仍提供管理页面。
 
 | Path | HTTP 方法 | 用途 |
 | --- | --- | --- |
