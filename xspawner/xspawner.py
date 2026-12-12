@@ -1526,7 +1526,7 @@ class Manager(Worker): # NOQA
             child_config = value_to_config(value)
         elif data.keys() == set(Config._fields):
             # /start_child 只有 {"id": ...} 时，该 id 必须已在状态表里登记；
-            # 只有带完整 Config 字段的请求（/start_service、/deploy_child）才允许新建，
+            # 只有带完整 Config 字段的请求（/start、/deploy_child）才允许新建，
             # 否则会用父服务的端口/插件拼出一个假服务写进 systemd。
             child_config = Config(**data)._replace(parent=self._config.id)
         else:
@@ -1562,7 +1562,7 @@ class Manager(Worker): # NOQA
         self.iLog(f"child {child_addr} is ready")
 
         # 子服务不再自己写库，由父服务（一般是 administrator）在启动成功后登记。
-        # 只登记带了完整 Config 字段的请求（如 /start_service、/deploy_child），
+        # 只登记带了完整 Config 字段的请求（如 /start、/deploy_child），
         # 避免 /start_child {"id": ...} 这类部分请求把拼出来的配置写进库。
         if not is_config_data(value):
             expected = config_to_dict(child_config)
