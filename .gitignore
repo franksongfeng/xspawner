@@ -217,5 +217,11 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
+# VS Code
+.vscode/
+
+# DeepSeek Harness Plugins
+dsh-plugins/
+
 # xspawner deployment backup output
 backups/
