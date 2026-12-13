@@ -11,9 +11,9 @@
 └── ...
 ```
 
-- **一个集群 = 一个容器**。根服务和它管理的所有子服务都在同一个容器内，由容器里的 systemd 管理。根服务对子服务采取“静态停止绑定 + 运行时启动编排”的管理方式。
+- **一个集群 = 一个容器**。根服务和它管理的所有子服务都在同一个容器内，由容器里的 systemd 管理。每个服务有独立的 service 和 socket 单元。
 - **服务树**：根服务下辖多级子服务。子服务的类继承 `Manager`，可以继续管理自己的子服务；叶子服务不登记子服务。
-- **默认根服务应用程序**是内置的 `administrator`（`Administrator` 类），默认实例 ID 为 `admin`。根服务在同一端口提供管理页面和 `/proxy/<id>/`，并在配置证书时终止 TLS。[HTTP 路由参考](xspawner/docs/PATH.md)
+- **默认根服务应用程序**是内置的 `administrator`（`Administrator` 类），只支持根服务角色，默认实例 ID 为 `admin`。它在同一端口提供管理页面和 `/proxy/<id>/`，并在配置证书时终止 TLS。[HTTP 路由参考](xspawner/docs/PATH.md)
 - **同一镜像可供多个集群使用**。域名、集群名、根服务名和端口在 `docker run` 时通过环境变量传入。
 - 全部用 `docker build` / `docker run` 完成，不使用 Docker Compose。
 - 基础系统默认是 **Ubuntu 20.04 / Python 3.8**，也可构建 **Ubuntu 24.04 / Python 3.12** 镜像。
@@ -327,15 +327,12 @@ sudo systemctl restart docker
 | 容器 | `xspawner-<cluster>-admin` |
 | 数据卷 | `xspawner-<cluster>-data` |
 | 应用卷 | `xspawner-<cluster>-apps` |
+| SQLite 文件 | `/data/<cluster>.db` |
 | systemd 单元 | `<cluster>-<id>.service` 和 `<cluster>-<id>.socket` |
 
 同一宿主机上的集群名须唯一，由小写英文字母、数字和下划线组成。不同集群可以重复使用逻辑服务 ID，根服务和子服务的监听端口须避免冲突。
 
-切换到根服务终止 TLS 的部署方式后，按需重新创建子服务。
-
-旧集群名若含大写字母、连字符或点号，请先用原部署版本的脚本备份，再以合法的新名字部署。恢复 SQLite 备份时使用新集群名作为数据库文件名。
-
-未设置 `XSPAWNER_CLUSTER` 时使用 `default`。如果旧实例未设置该变量且使用 `xspawner.db`，请在停机后将数据库备份恢复为 `default.db`。
+直接运行容器时，`XSPAWNER_CLUSTER` 默认取 `default`。
 
 ## 6. 局域网访问
 
@@ -373,7 +370,7 @@ XSPAWNER_KEYFILE=/srv/xspawner/tls/privkey.pem \
 | `XSPAWNER_APP_DIR` | `/opt/xspawner/user-apps` | 用户应用目录 |
 | `XSPAWNER_LIBS` | 空 | 启动时额外安装的 pip 包，逗号分隔 |
 | `XSPAWNER_ADDITIONAL` | 空 | 原样传给根服务的附加字符串 |
-| `XSPAWNER_PARENT` | 空 | 直接用 `docker run` 启动时可指定上级实例 ID |
+| `XSPAWNER_PARENT` | 空 | 直接用 `docker run` 启动用户应用作为子服务时可指定父服务 ID |
 | `XSPAWNER_CERTFILE` / `XSPAWNER_KEYFILE` | 空 | 根服务的证书和私钥。使用 `cluster.sh` 时填写宿主机绝对路径，使用 `docker run` 时填写挂载后的容器内路径 |
 
 以下选项由 Python 服务进程读取。当前容器入口脚本未将它们传入 systemd 服务环境，仅在 `cluster.sh` 或 `docker run` 中设置这些变量时，服务仍使用下表中的默认值。
@@ -416,7 +413,7 @@ SQLite 数据库和日志分别位于 `/data/<cluster>.db` 和 `/data/<cluster>.
 
 内置根服务应用程序 `administrator`（`Administrator` 类）由核心模块 `xspawner.administrator` 提供，随镜像更新。用户应用从外部应用目录加载，文件保存在应用卷中。`cluster.sh` 根据镜像的 `XSPAWNER_APP_DIR` 确定挂载路径。手动运行镜像时，请把应用卷或 bind mount 目录挂到 `/opt/xspawner/user-apps`。
 
-容器启动时从 SQLite 读取各层子服务的登记，重建并启用 systemd service 和 socket 单元。重建容器时，沿用原集群名、根服务 ID、数据卷和应用卷，含 `app` 字段的登记会自动恢复。旧格式登记不迁移，也不参与恢复，需要重新登记子服务。
+容器启动时从 SQLite 读取各层子服务的登记，重建并启用 systemd service 和 socket 单元。重建容器时，沿用原集群名、根服务 ID、数据卷和应用卷，使用有效用户应用的登记会自动恢复。旧格式登记需要重新登记，应用名为 `administrator` 的子服务登记会被跳过。
 
 在线备份 SQLite 和应用目录（推荐，运行中也可用）：
 

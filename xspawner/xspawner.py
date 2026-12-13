@@ -54,6 +54,7 @@ import tornado.websocket
 import pywebio.platform.tornado
 
 # Self Libraries
+from xspawner import __version__
 from xspawner.log import Log # NOQA
 from xspawner.constants import (
     ADMINISTRATOR, CHILDREN_AGG, Config, LOCAL_DB_URL, LOG_FILE, LOOPBACK_HOST,
@@ -67,7 +68,7 @@ from xspawner.service import open_service, close_service, get_service_status, up
 from xspawner.misc import getSSLContext, zip_folder, make_multipart_request, parse_reply, get_file_type, is_module_available, is_port_used, getWorkDir, get_similar_cls # NOQA
 from xspawner.misc import service_module_name
 from xspawner.validation import ( # NOQA
-    RESERVED_APP_NAMES, is_valid_app_name, is_valid_port,
+    RESERVED_APP_NAMES, is_valid_app_name, is_valid_child_app_name, is_valid_port,
     is_valid_service_id, app_realpath,
 )
 
@@ -1385,8 +1386,9 @@ class Worker(Workerable):
 
     def getVersion(self):
         app = self._config.app
-        module_name = service_module_name(app)
-        app_vsn_path = module_name if app == ADMINISTRATOR else f"{module_name}.__version__"
+        if app == ADMINISTRATOR:
+            return __version__
+        app_vsn_path = f"{service_module_name(app)}.__version__"
         if is_module_available(app_vsn_path):
             vsn_mod = importlib.import_module(app_vsn_path)
             if hasattr(vsn_mod, "__version__"):
@@ -1616,7 +1618,7 @@ class Manager(Worker): # NOQA
             return False
 
         if not is_valid_service_id(child_config.id) \
-                or not is_valid_app_name(child_config.app) \
+                or not is_valid_child_app_name(child_config.app) \
                 or not is_valid_port(child_config.port) \
                 or child_config.port == self._config.port:
             self.eLog("Failed to start child, invalid config: {}".format(child_config))
@@ -1702,7 +1704,7 @@ class Manager(Worker): # NOQA
         child_config = value_to_config(value)
 
         if not is_valid_service_id(child_config.id) \
-                or not is_valid_app_name(child_config.app) \
+                or not is_valid_child_app_name(child_config.app) \
                 or not is_valid_port(child_config.port):
             self.eLog("Failed to upgrade child, invalid config")
             return False
@@ -1852,7 +1854,7 @@ class Manager(Worker): # NOQA
             return False
 
         app_id = os.path.splitext(os.path.basename(fname))[0]
-        if not is_valid_app_name(app_id):
+        if not is_valid_child_app_name(app_id):
             self.eLog("deploy_child: invalid app name in file name: {!r}".format(app_id))
             return False
 
@@ -2159,14 +2161,12 @@ class Manager(Worker): # NOQA
             self.wLog(f"Miss app or port or id in data: {data}")
             return True
 
-        if not is_valid_app_name(data["app"]) \
+        if not is_valid_child_app_name(data["app"]) \
                 or not is_valid_service_id(data["id"]) \
                 or not is_valid_port(data["port"]):
             self.eLog(f"invalid app/id/port in data: {data}")
             return False
 
-        if data["app"] == ADMINISTRATOR:
-            return True
         try:
             test_dir = app_realpath(data["app"], "tests")
         except ValueError as e:

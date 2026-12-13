@@ -38,6 +38,10 @@ def is_valid_app_name(value) -> bool:
     return isinstance(value, str) and APP_NAME_RE.fullmatch(value) is not None
 
 
+def is_valid_child_app_name(value) -> bool:
+    return is_valid_app_name(value) and value != ADMINISTRATOR
+
+
 def is_valid_port(value) -> bool:
     """端口是否在 1..65535；允许整数、整数值浮点和数字字符串。"""
     if isinstance(value, bool):

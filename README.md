@@ -47,7 +47,7 @@ chmod +x deploy/*.sh
 
 Cluster names match `[a-z0-9_]+`. Open `http://192.168.1.10:8000/` on the LAN, using your deployment host's IP address or LAN hostname.
 
-The built-in `administrator` app (the `Administrator` class) is the default root service. It serves the management UI at `/` and proxies requests to registered child services at any depth in the cluster at `/proxy/<child-id>/` on the same port. Child services listen on separate loopback ports. The proxy supports HTTP, SSE, and WebSocket. [HTTP routes](xspawner/docs/PATH.md)
+XSpawner defaults to the built-in `administrator` app (the `Administrator` class) for the root service. It only runs in that role. It serves the management UI at `/` and proxies requests to registered child services at any depth in the cluster at `/proxy/<child-id>/` on the same port. Child services listen on separate loopback ports. The proxy supports HTTP, SSE, and WebSocket. [HTTP routes](xspawner/docs/PATH.md)
 
 Build and publish the image with the project version as its tag by passing a repository to the build script:
 

@@ -2,7 +2,7 @@
 
 内置根服务应用程序 `administrator` 的类是 `Administrator`，由核心模块 `xspawner.administrator` 提供。它继承 `Manager`，后者继承 `Worker`。`Worker` 和 `Manager` 是基类，服务实例由具体子类创建。下表按实现类列出项目内置路由。应用可以注册额外的 API 和页面，已加载应用的路由会在实例启动时挂载。
 
-根服务的入口为 `<scheme>://<host>:<port>/`。根服务启用 TLS 并成功加载证书和私钥时使用 `https`，默认使用 `http`。对子服务发起外部请求时，将下表中的 path 接在根服务地址的 `/proxy/<id>` 后。
+根服务的入口为 `<scheme>://<host>:<port>/`。根服务启用 TLS 并成功加载证书和私钥时使用 `https`，默认使用 `http`。从外部调用子服务提供的 `Worker` 或 `Manager` 路由时，将路径接在根服务地址的 `/proxy/<id>` 后。
 
 ## Worker
 
@@ -14,9 +14,11 @@
 | `/get_config` | GET、POST、OPTIONS | 返回当前实例的 `Config`。POST 请求体可传 `{}`。 |
 | `/get_info` | GET、POST、OPTIONS | 返回配置、对外地址 `addr`、进程号 `pid`、版本和启动时间等信息。POST 请求体可传 `{}`。 |
 
+内置 `Administrator` 的管理首页和 `/get_info` 的 `vsn` 显示 XSpawner 项目版本。其他服务显示各自应用的版本，应用未声明版本时返回 `undefined`。
+
 ## 根服务代理
 
-只有作为根服务运行的 `Manager` 子类提供内置代理，默认是 `Administrator`。`Administrator` 作为子服务运行时仍提供管理页面。
+只有作为根服务运行的 `Manager` 子类提供内置代理，默认是 `Administrator`。内置 `Administrator` 只支持根服务角色。
 
 | Path | HTTP 方法 | 用途 |
 | --- | --- | --- |
@@ -44,15 +46,15 @@
 
 普通 API 的 GET 参数来自查询字符串，POST 参数来自 JSON 请求体。启动、升级、停止和清理操作宜使用 POST。上传时使用 `file` 作为文件表单字段。两个上传路由的业务请求需要 multipart POST。`OPTIONS` 是预检请求，返回 `204`，不会执行操作。
 
-`app` 是 Web 应用程序（web application）的名称，定义见[术语](TD.md#术语)。创建子服务时，完整 `Config` JSON 中也使用 `app` 字段。
+`app` 是 Web 应用程序（web application）的名称，定义见[术语](TD.md#术语)。创建子服务时，完整 `Config` JSON 使用 `app` 指定用户应用。
 
 ## Administrator
 
-以下 path 提供 PyWebIO 页面。浏览器用 GET 加载页面，再在同一路径发起 WebSocket 升级，表单提交和页面交互通过 WebSocket 会话处理。
+以下路由是根 `Administrator` 的 PyWebIO 页面。浏览器用 GET 加载页面，再在同一路径发起 WebSocket 升级，表单提交和页面交互通过 WebSocket 会话处理。
 
 | Path | HTTP 方法 | 用途 |
 | --- | --- | --- |
-| `/` | GET | 管理首页，列出根服务和子服务。 |
+| `/` | GET | 管理首页，列出根服务及其直接登记的子服务。 |
 | `/start` | GET | 打开启动服务页面，可上传应用并创建子服务。 |
 | `/upgrade` | GET | 打开更新服务页面，可上传应用并热升级已登记的子服务。 |
 | `/stop` | GET | 打开停止服务页面。 |

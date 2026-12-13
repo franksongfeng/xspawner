@@ -29,7 +29,7 @@ from xspawner.constants import (
 )
 from xspawner.log import Log
 from xspawner.store import is_config_data, value_to_config
-from xspawner.validation import is_valid_app_name, is_valid_port, is_valid_service_id
+from xspawner.validation import is_valid_child_app_name, is_valid_port, is_valid_service_id
 
 
 ##############################################################################
@@ -453,7 +453,7 @@ def restore_service_units(root_id: str, root_port: int, root_addr: str) -> int:
                     continue
                 config = value_to_config(value)
                 if (not is_valid_service_id(config.id) or config.id in seen
-                        or not is_valid_app_name(config.app)
+                        or not is_valid_child_app_name(config.app)
                         or not is_valid_port(config.port) or int(config.port) in ports):
                     logger.warning("Skipping invalid or conflicting child registration: %r", config.id)
                     continue

@@ -8,7 +8,7 @@
   - 每个 app 提供一个服务类（继承 `Manager`），并可包含路由、测试和静态资源。
   - `app` 指 Web 应用程序本身，而不是它的 Python 包或模块。
 - **service（服务）**：app 以某个 `id` 运行起来的实例，拥有独立的监听端口和 systemd 单元。根服务和各级子服务都是服务实例。
-- **root service（根服务）**：集群最上层的服务，下辖多级子服务。XSPAWNER 内置一个根服务应用程序 `administrator`（`Administrator` 类），默认作为根服务运行。
+- **root service（根服务）**：集群最上层的服务，下辖多级子服务。内置应用程序 `administrator`（`Administrator` 类）只支持根服务角色，使用 XSpawner 项目版本。
 - **child service（子服务）**：根服务以下的服务实例。子服务继承 `Manager`，可以继续管理自己的子服务；末端的叶子服务不登记子服务。
 - **cluster（集群）**：一个根服务和它管理的全部子服务。
 
@@ -65,7 +65,7 @@ classDiagram
 - **Workerable** 定义应用或服务的基础接口。
 - **Worker** 实现 Web 请求调度和通用 Store 接口。
 - **Manager** 在 `Worker` 基础上提供子服务配置查询、端口查询和应用管理 API；应用服务通常直接继承它，叶子服务只是不登记子服务。
-- **Administrator** 是内置根服务应用程序 `administrator` 的实现类，由核心模块 `xspawner.administrator` 提供。它作为根服务运行时，还通过 `/proxy/<id>/` 代理已登记的子服务。[HTTP 路由参考](PATH.md)
+- **Administrator** 是内置根服务应用程序 `administrator` 的实现类，由核心模块 `xspawner.administrator` 提供。它通过 `/proxy/<id>/` 代理已登记的子服务。[HTTP 路由参考](PATH.md)
 
 `Worker` 和 `Manager` 是基类。服务实例由 `Administrator` 等具体子类创建。
 
@@ -76,7 +76,7 @@ flowchart TD
     s1["admin（根服务，administrator）"]
 
     a["a（叶子服务，业务应用）"]
-    s2["s2（子服务，administrator）"]
+    s2["s2（子服务，用户应用）"]
     
     d["d（叶子服务，业务应用）"]
     e["e（叶子服务，业务应用）"]
@@ -146,7 +146,7 @@ XSPAWNER_CLUSTER=default /opt/venv/bin/python -u -m xspawner --id admin --app ad
 
 `POST /get_children` 返回当前服务登记的子服务逻辑 ID。启动已登记的子服务可调用 `POST /start_child`，请求体为 `{"id": "<child-id>"}`。创建尚未登记的子服务时，向该接口提交包含当前 `Config` 全部字段的请求体。
 
-根服务与子服务共用 `Config`。`app` 是 Web 应用程序的名称（见“术语”）。`administrator` 选择内置根服务应用程序，其他名称从 `XSPAWNER_APP_DIR` 指定的外部目录加载，使用独立的 `xspawner_apps` 命名空间。旧格式 SQLite 登记不参与恢复，需要用包含 `app` 的配置重新登记。
+根服务与子服务共用 `Config`。`app` 是 Web 应用程序的名称（见“术语”）。根服务可选择内置的 `administrator`，子服务使用 `XSPAWNER_APP_DIR` 指定的外部应用，加载时使用独立的 `xspawner_apps` 命名空间。旧格式 SQLite 登记不参与恢复，需要用包含 `app` 的配置重新登记。
 
 登记新建子服务时固定设置 `host="127.0.0.1"`、`access="127.0.0.1"`、`ssl=False`、`certfile=""` 和 `keyfile=""`。任意层级的子服务都用根服务地址加上 `/proxy/<id>` 生成对外地址。
 
@@ -170,6 +170,7 @@ XSPAWNER_CLUSTER=default /opt/venv/bin/python -u -m xspawner --id admin --app ad
 | 集群名称 | `XSPAWNER_CLUSTER`，默认 `default`，匹配 `[a-z0-9_]+` |
 | `id` | `XSPAWNER_ID` |
 | `app` | `XSPAWNER_APP` |
+| 用户应用目录 | `XSPAWNER_APP_DIR` |
 | `host` | `XSPAWNER_HOST` |
 | `port` | `XSPAWNER_PORT` |
 | `access` | `XSPAWNER_ACCESS` |
@@ -181,7 +182,7 @@ XSPAWNER_CLUSTER=default /opt/venv/bin/python -u -m xspawner --id admin --app ad
 - `id` 是服务实例标识，`app` 是 Web 应用程序名称。
 - `host` 是服务配置的主机名或 IP，`port` 是服务监听端口。根服务使用 `host` 生成对外地址。
 - `access` 是服务绑定的监听地址。`0.0.0.0` 监听所有 IPv4 接口，`127.0.0.1` 只监听回环接口。
-- `parent` 是启动当前服务的上级实例 ID。
+- `parent` 是父服务的实例 ID，根服务留空。
 - `log` 控制是否记录日志，`severity` 指定日志级别。
 - 根服务同时配置 `ssl`、`certfile` 和 `keyfile` 时，在根端口终止 TLS。客户端用同一域名或 IP 和端口访问根服务及其 `/proxy/<id>/`，证书须覆盖该域名或 IP。默认入口使用 HTTP。
 
@@ -192,7 +193,7 @@ XSPAWNER_CLUSTER=default /opt/venv/bin/python -u -m xspawner --id admin --app ad
 
 ### 容器部署
 
-[Dockerfile](../../Dockerfile) 构建应用镜像。[入口脚本](../../docker/entrypoint.sh) 生成根服务的 systemd 单元，然后让 systemd 作为容器的 PID 1 运行。完整命令和卷的使用方式见[容器部署指南](../../DOCKER.md)。
+[Dockerfile](../../Dockerfile) 构建应用镜像。[入口脚本](../../docker/entrypoint.sh) 生成根服务的 systemd 单元，按 SQLite 登记重建各级子服务的单元，然后让 systemd 作为容器的 PID 1 运行。完整命令和卷的使用方式见[容器部署指南](../../DOCKER.md)。
 
 在宿主机上执行以下命令部署默认集群，直接通过 HTTP 访问 8000 端口。
 

@@ -36,10 +36,11 @@ class UnitGenerationTests(unittest.TestCase):
             parent = _config(id="parent", port=9001)
             leaf = _config(id="leaf", parent="parent", port="9002", ssl=True)
             conflict = _config(id="conflict", port=8000)
+            administrator = _config(id="nested-admin", app="administrator", port=9004)
             orphan = _config(id="orphan", parent="unreachable", port=9003)
             with closing(sqlite3.connect(db_path)) as db, db:
                 for table, configs in (
-                    ("t_admin", (parent, conflict)),
+                    ("t_admin", (parent, conflict, administrator)),
                     ("t_parent", (leaf,)),
                     ("t_unreachable", (orphan,)),
                 ):
@@ -68,6 +69,7 @@ class UnitGenerationTests(unittest.TestCase):
             symlink.assert_any_call(units / "sockets.target.wants/cluster1-leaf.socket",
                                     units / "cluster1-leaf.socket")
             self.assertFalse((units / "cluster1-conflict.service").exists())
+            self.assertFalse((units / "cluster1-nested-admin.service").exists())
             self.assertFalse((units / "cluster1-orphan.service").exists())
 
     def test_service_requires_socket(self):

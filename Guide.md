@@ -39,7 +39,7 @@ XSpawner 的项目结构清晰，采用模块化设计：
 
 应用的 `static/` 子目录会通过 `GET /static/<path>` 暴露。例如，`apps/foo/static/logo.png` 对应 `/static/logo.png`。通过根服务的内置代理访问时，路径为 `/proxy/<child-id>/static/<path>`。页面里请使用相对路径（如 `static/logo.png`）。该目录公开可读，不要放密钥等敏感文件。
 
-内置根服务应用程序 `administrator`（`Administrator` 类）默认作为根服务运行。它提供管理页面，并通过根服务入口下的 `/proxy/<child-id>/` 转发到已登记的子服务。根服务下辖多级子服务：子服务的类继承 `Manager`，可以继续管理子服务；叶子服务也是 `Manager` 子类，只是不登记子服务。内置代理支持 HTTP、SSE 和 WebSocket。访问子服务首页时使用末尾斜杠，便于浏览器正确解析相对路径。[HTTP 路由参考](xspawner/docs/PATH.md)
+内置应用程序 `administrator`（`Administrator` 类）只作为根服务使用。它提供管理页面，并通过 `/proxy/<child-id>/` 转发到已登记的子服务。各级子服务使用继承 `Manager` 的用户应用，叶子服务没有下级服务。内置代理支持 HTTP、SSE 和 WebSocket。访问子服务首页时使用末尾斜杠，便于浏览器正确解析相对路径。[HTTP 路由参考](xspawner/docs/PATH.md)
 
 主程序包内部按功能划分了多个子目录和模块。
 

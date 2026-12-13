@@ -41,8 +41,6 @@ from xspawner.misc import service_module_name
 from xspawner.constants import * # NOQA
 from xspawner.validation import is_valid_app_name, RESERVED_APP_NAMES
 
-__version__ = "0.1.1"
-
 ##############################################################################
 # Constants
 ##############################################################################
@@ -100,6 +98,10 @@ _esc = lambda s: html.escape(str(s), quote=True)
 
 class Administrator(Manager): # NOQA
 
+    def __init__(self, *, config, **kwargs):
+        if config.parent:
+            raise ValueError("Administrator can only run as a root service")
+        super().__init__(config=config, **kwargs)
 
     # ---------------- 辅助：配置弹窗 ----------------
     async def _show_config_popup(self, srv_id):

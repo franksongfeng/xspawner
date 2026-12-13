@@ -30,16 +30,16 @@ ss -lnt 'sport = :8000'
 
 ```bash
 REGISTRY=crpi-m4bj6bz4tut6oeyx.cn-hangzhou.personal.cr.aliyuncs.com
-REMOTE_TAG=latest
 LOCAL_IMAGE=xspawner:latest
 
 read -r -p 'ACR 用户名: ' ACR_USER
 docker login --username "$ACR_USER" "$REGISTRY"
 ```
 
-需要使用其他已发布版本时，修改 `REMOTE_TAG`。拉取后统一添加本地标签 `xspawner:latest`。
+输入要部署的已发布版本标签。拉取后统一添加本地标签 `xspawner:latest`。
 
 ```bash
+read -r -p 'ACR 镜像版本标签: ' REMOTE_TAG
 REMOTE_IMAGE="$REGISTRY/lepli/xspawner:$REMOTE_TAG"
 docker pull "$REMOTE_IMAGE" && docker tag "$REMOTE_IMAGE" "$LOCAL_IMAGE"
 ```

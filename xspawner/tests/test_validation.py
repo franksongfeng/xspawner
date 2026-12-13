@@ -163,7 +163,7 @@ class _NullLogger:
 
 def _make_config(**overrides):
     fields = dict(
-        id="admin", app="administrator", host="example.com", port=8000,
+        id="admin", app="demo", host="example.com", port=8000,
         access="127.0.0.1", parent="", log=True, severity="info",
         ssl=False, certfile="", keyfile="", additional="",
     )
@@ -194,6 +194,18 @@ class WorkerAddressTests(unittest.TestCase):
         srv = _bare_server()
         self.assertEqual(srv.getAddr(), "http://example.com:8000")
         self.assertEqual(srv.getLocalAddr(), "http://127.0.0.1:8000")
+
+    def test_root_administrator_uses_project_version(self):
+        from xspawner import __version__
+
+        root = _bare_server(_make_config(app="administrator"))
+        self.assertEqual(root.getInfo()["vsn"], __version__)
+
+    def test_administrator_rejects_a_parent(self):
+        from xspawner.administrator import Administrator
+
+        with self.assertRaisesRegex(ValueError, "only run as a root service"):
+            Administrator(config=_make_config(app="administrator", parent="admin"))
 
     def test_tls_root_connects_to_children_over_http(self):
         class TestWorker(xs.Worker):
@@ -276,6 +288,13 @@ class StartChildTests(AsyncTestCase):
     async def test_partial_unknown_id_is_rejected(self):
         rt, open_mock = await self._start({"id": "ghost"})
         self.assertFalse(rt)
+        open_mock.assert_not_called()
+
+    @gen_test
+    async def test_start_child_rejects_administrator(self):
+        config = _make_config(id="child", app="administrator", port=8101)
+        result, open_mock = await self._start(config._asdict())
+        self.assertFalse(result)
         open_mock.assert_not_called()
 
     @gen_test
