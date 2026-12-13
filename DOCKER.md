@@ -27,7 +27,7 @@
 | `Dockerfile` | 所有集群共用的通用镜像 |
 | `docker/install-deps.py` | 从 `pyproject.toml` 安装运行时 Python 依赖 |
 | `docker/entrypoint.sh` | 生成 administrator 的 systemd unit，设置集群级环境，最后 `exec systemd` |
-| **`deploy/build.sh`** | 构建通用镜像 `xspawner:latest`；`XSPAWNER_PUSH=true` 时构建后自动推送 |
+| **`deploy/build.sh`** | 本地构建默认使用 `xspawner:latest`；指定仓库时按项目版本构建并推送 |
 | **`deploy/push.sh`** | 把本地镜像推送到指定镜像仓库（多标签、`--all-tags`、自动登录） |
 | **`deploy/pull.sh`** | 从镜像仓库拉取镜像，默认重命名为 `xspawner:latest`，支持按摘要拉取 |
 | `deploy/lib-image.sh` | `push.sh` / `pull.sh` 共用的镜像引用解析、校验和 `docker login` 函数 |
@@ -168,6 +168,20 @@ xspawner    latest    ...
 
 ### 4.2 推送到镜像仓库
 
+日常发布只需指定仓库。`build.sh` 读取 `xspawner/__version__.py`，为本地镜像和远端镜像使用相同的版本标签。
+
+```bash
+bash deploy/build.sh registry.example.com/my-ns/xspawner
+```
+
+需要指定其他标签时，将标签作为第二个参数。例如，下列命令构建本地 `xspawner:rc1` 并推送远端 `:rc1`。
+
+```bash
+bash deploy/build.sh registry.example.com/my-ns/xspawner rc1
+```
+
+已经构建好镜像时，可单独推送。
+
 ```bash
 ./deploy/build.sh
 
@@ -201,7 +215,7 @@ XSPAWNER_REGISTRY_PASSWORD_FILE=/run/secrets/acr-password \
 ./deploy/push.sh registry.example.com/my-ns/xspawner 1.2.3
 ```
 
-构建完直接推送：
+也可以通过环境变量配置发布：
 
 ```bash
 XSPAWNER_PUSH=true \
@@ -376,12 +390,12 @@ XSPAWNER_KEYFILE=/srv/xspawner/tls/privkey.pem \
 
 | 变量 | 默认值 | 说明 |
 |---|---|---|
-| `XSPAWNER_IMAGE` | `xspawner:latest` | 本地镜像名；`XSPAWNER_PULL` 打开时需为仓库引用 |
+| `XSPAWNER_IMAGE` | 通常为 `xspawner:latest` | 本地镜像名；发布构建默认使用 `xspawner:<发布标签>`。自动拉取时须使用仓库引用 |
 | `UBUNTU_VERSION` | `20.04` | 源码构建选用的 Ubuntu 基础镜像版本，可设为 `24.04` |
 | `XSPAWNER_PULL` | `false` | `true`：本地无镜像时从仓库拉取；`always`：每次部署都拉取 |
 | `XSPAWNER_REPO` | 空 | 镜像仓库地址，供 `push.sh` / `pull.sh` 默认使用 |
-| `XSPAWNER_TAG` | 空 | 推送时回退到本地镜像标签；拉取时回退到 `latest` |
-| `XSPAWNER_PUSH` | `false` | `build.sh` 构建完成后自动推送，需要同时设置 `XSPAWNER_REPO` |
+| `XSPAWNER_TAG` | 空 | 可为发布构建指定标签。单独推送时回退到本地镜像标签，拉取时回退到 `latest` |
+| `XSPAWNER_PUSH` | `false` | 通过环境变量发布时设为 `true`，并设置 `XSPAWNER_REPO`；位置参数已指定仓库时自动发布 |
 | `XSPAWNER_REGISTRY_USER` | 空 | 仓库用户名；设置后 `push.sh` / `pull.sh` 自动 `docker login` |
 | `XSPAWNER_REGISTRY_PASSWORD` | 空 | 仓库密码或访问令牌 |
 | `XSPAWNER_REGISTRY_PASSWORD_FILE` | 空 | 从文件读取密码（CI 推荐，避免密码进环境变量） |

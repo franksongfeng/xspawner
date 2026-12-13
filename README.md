@@ -49,7 +49,13 @@ Cluster names match `[a-z0-9_]+`. Open `http://192.168.1.10:8000/` on the LAN, u
 
 The built-in `Administrator` class is the default root service. It serves the management UI at `/` and proxies requests to registered services at any depth in the cluster at `/proxy/<child-id>/` on the same port. Child services listen on separate loopback ports. The proxy supports HTTP, SSE, and WebSocket. [HTTP routes](xspawner/docs/PATH.md)
 
-The image can be distributed through your own registry instead of being rebuilt on every host:
+Build and publish the image with the project version as its tag by passing a repository to the build script:
+
+```bash
+bash deploy/build.sh registry.example.com/my-ns/xspawner
+```
+
+Pass a second argument to use an explicit tag. To distribute an image that has already been built, use the push and pull scripts:
 
 ```bash
 # push to a registry, then pull it on the deployment host
@@ -62,7 +68,7 @@ XSPAWNER_PULL=true \
     ./deploy/cluster.sh default 192.168.1.10 8000
 ```
 
-`push.sh` supports multiple tags, `--all-tags`, automatic `docker login` via `XSPAWNER_REGISTRY_USER` / `XSPAWNER_REGISTRY_PASSWORD` (`_FILE`), and `XSPAWNER_PUSH=true ./deploy/build.sh` builds and pushes in one step. Registry addresses must be lowercase and namespaced, and pull by digest (`@sha256:...`) is supported.
+`push.sh` supports multiple tags, `--all-tags`, and automatic `docker login` via `XSPAWNER_REGISTRY_USER` and `XSPAWNER_REGISTRY_PASSWORD` (or `XSPAWNER_REGISTRY_PASSWORD_FILE`). Registry addresses must be lowercase and namespaced, and pull by digest (`@sha256:...`) is supported.
 
 See [DOCKER.md](DOCKER.md) for the container model, runtime variables, volumes, registry push/pull, backup/update procedures and security notes.
 
