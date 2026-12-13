@@ -4,55 +4,74 @@
 
 ## 1. 登录并拉取镜像
 
-`VERSION` 填写实际已发布的版本标签。示例使用 `0.8.12`。
+`VERSION` 填写实际已发布的版本标签。示例使用 `0.8.14`。
 
 ```bash
-VERSION=0.8.12
+VERSION=0.8.14
 REGISTRY=crpi-m4bj6bz4tut6oeyx.cn-hangzhou.personal.cr.aliyuncs.com
-REMOTE_IMAGE="$REGISTRY/lepli/xspawner:$VERSION"
-
-read -r -p 'ACR 用户名: ' ACR_USER
+IMAGE="$REGISTRY/lepli/xspawner:$VERSION"
+ACR_USER=franksongfeng
 docker login --username "$ACR_USER" "$REGISTRY"
-docker pull "$REMOTE_IMAGE"
-docker image inspect "$REMOTE_IMAGE" --format '{{.Os}}/{{.Architecture}} {{json .RepoDigests}}'
+```
+在 Docker 提示时输入 ACR 密码。
+然后拉取镜像。
+
+```bash
+docker pull "$IMAGE"
+docker image inspect "$IMAGE" --format '{{.Os}}/{{.Architecture}} {{json .RepoDigests}}'
 ```
 
 核对镜像架构与服务器匹配，镜像摘要与发布时记录的一致。使用 ACR VPC 内网地址时，将 `REGISTRY` 换成实例提供的内网域名。[ACR 仓库说明](xspawner/docs/ACR.md)
 
 ## 2. 启动集群
 
-直接使用拉取的版本标签启动容器。示例集群为 `default`，根服务监听回环地址。
+直接使用拉取的版本标签启动容器。示例集群为 `default`，根服务在 `xspawner.com:8000` 提供 HTTPS。 `CERTFILE` 和 `KEYFILE` 为服务器上实际的证书链和私钥文件路径。证书须覆盖 `xspawner.com`。
 
 ```bash
 CLUSTER=default
-PORT=8000
-CONTAINER="xspawner-${CLUSTER}-admin"
+NAME="xspawner-${CLUSTER}-admin"
+DATA_VOLUME="xspawner-${CLUSTER}-data"
+APP_VOLUME="xspawner-${CLUSTER}-apps"
+ACCESS=0.0.0.0
+HOST=xspawner.com
+ROOT_PORT=8000
+CERTFILE=/etc/ssl/certs/xspawner.com.crt
+KEYFILE=/etc/ssl/private/xspawner.com.key
 
-docker run -d --name "$CONTAINER" \
+docker run -d --name "$NAME" \
     --label xspawner.managed=true --label "xspawner.cluster=$CLUSTER" --label xspawner.role=root \
     --network host --privileged --cgroupns=host \
     --stop-timeout 30 --restart unless-stopped \
     --tmpfs /run --tmpfs /run/lock --tmpfs /tmp \
-    -e "XSPAWNER_CLUSTER=$CLUSTER" -e "XSPAWNER_PORT=$PORT" \
-    -e XSPAWNER_HOST=127.0.0.1 -e XSPAWNER_ACCESS=127.0.0.1 -e XSPAWNER_LOG=true \
-    -v "xspawner-${CLUSTER}-data:/data" \
-    -v "xspawner-${CLUSTER}-apps:/opt/xspawner/user-apps" \
-    "$REMOTE_IMAGE"
+    -e "XSPAWNER_CLUSTER=$CLUSTER" -e "XSPAWNER_PORT=$ROOT_PORT" \
+    -e "XSPAWNER_HOST=$HOST" -e "XSPAWNER_ACCESS=$ACCESS" \
+    -e XSPAWNER_LOG=true -e XSPAWNER_SEVERITY=info \
+    -e XSPAWNER_SSL=true \
+    -e XSPAWNER_CERTFILE=/opt/xspawner/certs/root.crt \
+    -e XSPAWNER_KEYFILE=/opt/xspawner/certs/root.key \
+    --mount "type=bind,source=$CERTFILE,target=/opt/xspawner/certs/root.crt,readonly" \
+    --mount "type=bind,source=$KEYFILE,target=/opt/xspawner/certs/root.key,readonly" \
+    -v "$DATA_VOLUME:/data" \
+    -v "$APP_VOLUME:/opt/xspawner/user-apps" \
+    "$IMAGE"
 ```
+
+如果同名容器已经启动，用 `docker stop "$NAME" && docker rm "$NAME"` 删除容器，再用上面的命令重建。命名的数据卷和应用卷可以继续使用。
 
 ## 3. 验证并访问
 
-在服务器上验证管理首页返回 `HTTP 200`。
+先在服务器上验证 HTTPS。以下命令连接回环地址，同时使用实际域名校验证书。
 
 ```bash
 curl -fsS --noproxy '*' --retry 10 --retry-connrefused --max-time 5 \
-    -o /dev/null -w 'HTTP %{http_code}\n' "http://127.0.0.1:$PORT/"
+    --resolve "$HOST:$ROOT_PORT:127.0.0.1" \
+    -o /dev/null -w 'HTTP %{http_code}\n' "https://$HOST:$ROOT_PORT/"
 ```
 
-从本地电脑建立 SSH 隧道，然后打开 [http://127.0.0.1:8000/](http://127.0.0.1:8000/)。将 `user@server` 换成实际登录地址。
+服务器本机返回 `HTTP 200` 后，从受信任的客户端打开 [https://xspawner.com:8000/](https://xspawner.com:8000/)。若服务器本机验证失败，可检查根服务日志。
 
 ```bash
-ssh -N -L 127.0.0.1:8000:127.0.0.1:8000 user@server
+docker exec "$NAME" journalctl -u "${CLUSTER}-admin.service" -n 50 --no-pager
 ```
 
-局域网直连和 TLS 配置见 [局域网访问](DOCKER.md#6-局域网访问)。更新集群、保留卷和查看日志见 [容器运维](DOCKER.md#9-运维)。
+如果服务器本机访问正常而客户端超时，检查域名解析、防火墙及云安全组对 TCP `8000` 的放行范围。管理入口仅向可信设备开放。[局域网访问与 TLS](DOCKER.md#6-局域网访问) · [容器运维](DOCKER.md#9-运维)

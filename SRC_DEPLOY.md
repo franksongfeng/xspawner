@@ -20,29 +20,38 @@ UBUNTU_VERSION=24.04 XSPAWNER_IMAGE="$LOCAL_IMAGE" XSPAWNER_PUSH=false ./deploy/
 
 ## 2. 启动集群
 
-使用刚构建的版本标签。示例集群为 `default`，根服务监听回环地址。
+使用刚构建的版本标签。示例集群为 `default`，根服务在 `xspawner.com:8000` 提供 HTTPS。`CERTFILE` 和 `KEYFILE` 为服务器上可读的证书链和私钥文件的绝对路径。证书须覆盖 `xspawner.com`。
 
 ```bash
 CLUSTER=default
-PORT=8000
+NAME="xspawner-${CLUSTER}-admin"
+ACCESS=0.0.0.0
+HOST=xspawner.com
+ROOT_PORT=8000
+CERTFILE=/etc/ssl/certs/xspawner.com.crt
+KEYFILE=/etc/ssl/private/xspawner.com.key
 
-XSPAWNER_IMAGE="$LOCAL_IMAGE" XSPAWNER_PULL=false XSPAWNER_ACCESS=127.0.0.1 \
-    ./deploy/cluster.sh "$CLUSTER" 127.0.0.1 "$PORT"
+XSPAWNER_IMAGE="$LOCAL_IMAGE" XSPAWNER_PULL=false XSPAWNER_ACCESS="$ACCESS" \
+    XSPAWNER_SSL=true XSPAWNER_CERTFILE="$CERTFILE" XSPAWNER_KEYFILE="$KEYFILE" \
+    ./deploy/cluster.sh "$CLUSTER" "$HOST" "$ROOT_PORT"
 ```
+
+脚本以只读方式挂载证书链和私钥，将命名卷 `xspawner-default-data` 和 `xspawner-default-apps` 分别挂载到容器的 `/data` 和 `/opt/xspawner/user-apps`。如果同名容器已存在，脚本会替换容器并继续使用这两个卷。
 
 ## 3. 验证并访问
 
-在服务器上验证管理首页返回 `HTTP 200`。
+先在服务器上验证 HTTPS。以下命令连接回环地址，同时使用实际域名校验证书。
 
 ```bash
 curl -fsS --noproxy '*' --retry 10 --retry-connrefused --max-time 5 \
-    -o /dev/null -w 'HTTP %{http_code}\n' "http://127.0.0.1:$PORT/"
+    --resolve "$HOST:$ROOT_PORT:127.0.0.1" \
+    -o /dev/null -w 'HTTP %{http_code}\n' "https://$HOST:$ROOT_PORT/"
 ```
 
-从本地电脑建立 SSH 隧道，然后打开 [http://127.0.0.1:8000/](http://127.0.0.1:8000/)。将 `user@server` 换成实际登录地址。
+服务器本机返回 `HTTP 200` 后，从受信任的客户端打开 [https://xspawner.com:8000/](https://xspawner.com:8000/)。若服务器本机验证失败，可检查根服务日志。
 
 ```bash
-ssh -N -L 127.0.0.1:8000:127.0.0.1:8000 user@server
+docker exec "$NAME" journalctl -u "${CLUSTER}-admin.service" -n 50 --no-pager
 ```
 
-局域网直连和 TLS 配置见 [局域网访问](DOCKER.md#6-局域网访问)。更新集群、保留卷和查看日志见 [容器运维](DOCKER.md#9-运维)。
+如果服务器本机访问正常而客户端超时，检查域名解析、防火墙及云安全组对 TCP `8000` 的放行范围。管理入口仅向可信设备开放。[局域网访问与 TLS](DOCKER.md#6-局域网访问) · [容器运维](DOCKER.md#9-运维)
