@@ -37,10 +37,10 @@ chmod +x deploy/*.sh
 ./deploy/build.sh
 ./deploy/cluster.sh default 192.168.1.10 8000
 
-# 在线备份 / 删除集群
+# Back up a running cluster or remove it
 ./deploy/backup.sh default
-./deploy/remove.sh default          # 保留数据卷和插件卷
-./deploy/remove.sh default --purge  # 同时删除数据卷和插件卷
+./deploy/remove.sh default          # Keep the data and plugin volumes
+./deploy/remove.sh default --purge  # Also delete the data and plugin volumes
 ```
 
 Cluster names match `[a-z0-9_]+`. Open `http://192.168.1.10:8000/` on the LAN, using your deployment host's IP address or LAN hostname.
