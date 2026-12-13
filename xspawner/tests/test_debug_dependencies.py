@@ -10,7 +10,7 @@ from tornado.locks import Event
 from tornado.testing import AsyncTestCase, gen_test
 
 from xspawner import xspawner as xs
-from xspawner.plugins.administrator import administrator as admin
+from xspawner import administrator as admin
 
 
 class DebugDependencyTests(AsyncTestCase):

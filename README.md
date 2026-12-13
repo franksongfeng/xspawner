@@ -12,9 +12,11 @@ XSpawner provides the following key features:
 - **🌐 Simple Lifecycle Management**: Manage service creation, startup, and shutdown through dependency relationships.
 - **⚡ Asynchronous Programming**: Powered by Tornado's battle-tested coroutines for high-performance asynchronous processing.
 - **🔒 Security Enhancement**: Native support for SSL/TLS certificates to ensure secure communication.
-- **🗄️ Database Support**: The storage module uses SQLite through Tortoise ORM. The deployment backup script copies the cluster database and plugin files to the host.
+- **🗄️ Database Support**: The storage module uses SQLite through Tortoise ORM. The deployment backup script copies the cluster database and app files to the host.
 
 Each service instance has its own store table. `Store.getValues()` reads ungrouped records by default, `addValue()` creates a record, and `updateValue()` updates an existing record. Child configurations use UUID keys in the `Children` group and can be listed with `getValues(agg="Children")`. See the [Store reference](xspawner/docs/TD.md#store) for grouping and return values.
+
+`Config.app` names an application. Use `--app` on the command line and `XSPAWNER_APP` in the container environment.
 
 ## Use Cases
 
@@ -39,13 +41,13 @@ chmod +x deploy/*.sh
 
 # Back up a running cluster or remove it
 ./deploy/backup.sh default
-./deploy/remove.sh default          # Keep the data and plugin volumes
-./deploy/remove.sh default --purge  # Also delete the data and plugin volumes
+./deploy/remove.sh default          # Keep the data and app volumes
+./deploy/remove.sh default --purge  # Also delete the data and app volumes
 ```
 
 Cluster names match `[a-z0-9_]+`. Open `http://192.168.1.10:8000/` on the LAN, using your deployment host's IP address or LAN hostname.
 
-The `Administrator` class in the `administrator` plugin is the default root service. It serves the management UI at `/` and proxies requests to registered services at any depth in the cluster at `/proxy/<child-id>/` on the same port. Child services listen on separate loopback ports. The proxy supports HTTP, SSE, and WebSocket. [HTTP routes](xspawner/docs/PATH.md)
+The built-in `Administrator` class is the default root service. It serves the management UI at `/` and proxies requests to registered services at any depth in the cluster at `/proxy/<child-id>/` on the same port. Child services listen on separate loopback ports. The proxy supports HTTP, SSE, and WebSocket. [HTTP routes](xspawner/docs/PATH.md)
 
 The image can be distributed through your own registry instead of being rebuilt on every host:
 

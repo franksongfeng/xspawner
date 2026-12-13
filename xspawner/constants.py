@@ -7,9 +7,10 @@ import re
 from collections import namedtuple
 
 SOFTWARE_ID = "xspawner"
-PLUGIN_PKG = f"{SOFTWARE_ID}.plugins"
-PLUGIN_DIR = f"{SOFTWARE_ID}/plugins"
-RES_DIR_TEMP = PLUGIN_DIR + "/{}/static"
+ADMINISTRATOR = "administrator"
+APP_PKG = "xspawner_apps"
+APP_DIR = os.environ.get("XSPAWNER_APP_DIR") or "apps"
+RES_DIR_TEMP = APP_DIR + "/{}/static"
 PYTHON_MIME_TYPE = "text/x-python"
 ZIP_MIME_TYPE = "application/zip"
 CHILDREN_AGG = "Children"
@@ -29,7 +30,7 @@ LOCAL_DB_URL = "sqlite://" + LOCAL_DB
 LOG_FILE = os.path.join(DATA_DIR, f"{CLUSTER}.log")
 
 Config = namedtuple("Config", [
-    "id", "plugin", "host", "port", "access", "parent", "log", "severity",
+    "id", "app", "host", "port", "access", "parent", "log", "severity",
     "ssl", "certfile", "keyfile", "additional",
 ])
 

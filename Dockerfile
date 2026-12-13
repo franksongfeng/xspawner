@@ -97,6 +97,7 @@ COPY --from=builder /opt/venv /opt/venv
 RUN /opt/venv/bin/python -m pip check \
     && /opt/venv/bin/python -c "import tornado, pywebio, pycurl, requests, psutil, tortoise; print('xspawner dependencies ok')"
 
+ENV XSPAWNER_APP_DIR=/opt/xspawner/user-apps
 WORKDIR /opt/xspawner
 
 COPY xspawner ./xspawner
@@ -104,10 +105,10 @@ COPY docker/entrypoint.sh /usr/local/bin/xspawner-entrypoint
 
 RUN sed -i 's/\r$//' /usr/local/bin/xspawner-entrypoint \
     && chmod +x /usr/local/bin/xspawner-entrypoint \
-    && mkdir -p "${XSPAWNER_DATA_DIR}" /opt/xspawner/certs \
+    && mkdir -p "${XSPAWNER_DATA_DIR}" "${XSPAWNER_APP_DIR}" /opt/xspawner/certs \
     && mkdir -p /etc/systemd/system.conf.d /etc/systemd/system/multi-user.target.wants
 
-VOLUME ["/data", "/opt/xspawner/xspawner/plugins"]
+VOLUME ["/data", "/opt/xspawner/user-apps"]
 EXPOSE 8000
 STOPSIGNAL SIGRTMIN+3
 

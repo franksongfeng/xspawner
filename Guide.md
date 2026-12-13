@@ -12,7 +12,7 @@ XSpawner 提供了以下关键特性：
 - **📦 类即服务（Class as a Service, CaaS）**：每个服务都被封装为一个独立的类，便于复用和管理。
 - **🌐 简单的生命周期管理**：通过依赖关系管理服务的创建、启动和停止等生命周期操作。
 - **⚡ 异步编程**：基于 Tornado 久经考验的协程能力，提供高性能的异步处理。
-- **🗄️ 数据库支持**：存储模块通过 Tortoise ORM 使用 SQLite。部署脚本可将集群数据库和插件备份到宿主机。
+- **🗄️ 数据库支持**：存储模块通过 Tortoise ORM 使用 SQLite。部署脚本可将集群数据库和应用备份到宿主机。
 - **🔒 安全增强**：原生支持 SSL/TLS 证书，保障通信安全。
 
 ------
@@ -33,13 +33,13 @@ XSpawner 适合以下场景：
 XSpawner 的项目结构清晰，采用模块化设计：
 
 - **核心模块**（`xspawner.py`、`service.py`、`store.py`、`constants.py`）位于主包根目录。
-- **插件系统**（`plugins/`）支持 从`Manager`自定义派生插件类。`administrator`等插件可独立包含测试和静态资源。
+- **用户应用**位于核心包之外。应用可以继承 `Manager` 并包含自己的测试和静态资源。`Config.app` 记录应用名，命令行通过 `--app` 选择应用。
 - **示例代码**（`demo/`）覆盖多种使用场景，便于快速上手。
 - **部署脚本**（`deploy/*.sh`）负责容器集群的构建、镜像推送与拉取、部署、备份和删除。操作方式见 [容器部署指南](DOCKER.md)。
 
-插件的 `static/` 子目录会通过 `GET /static/<path>` 暴露。例如，`plugins/foo/static/logo.png` 对应 `/static/logo.png`。通过根服务的内置代理访问时，路径为 `/proxy/<child-id>/static/<path>`。页面里请使用相对路径（如 `static/logo.png`）。该目录公开可读，不要放密钥等敏感文件。
+应用的 `static/` 子目录会通过 `GET /static/<path>` 暴露。例如，`apps/foo/static/logo.png` 对应 `/static/logo.png`。通过根服务的内置代理访问时，路径为 `/proxy/<child-id>/static/<path>`。页面里请使用相对路径（如 `static/logo.png`）。该目录公开可读，不要放密钥等敏感文件。
 
-`administrator` 插件的 `Administrator` 是默认根服务类。它提供管理页面，并通过根服务入口下的 `/proxy/<child-id>/` 转发到已登记的子服务。内置代理支持 HTTP、SSE 和 WebSocket。访问子服务首页时使用末尾斜杠，便于浏览器正确解析相对路径。[HTTP 路由参考](xspawner/docs/PATH.md)
+内置 `Administrator` 是默认根服务类。它提供管理页面，并通过根服务入口下的 `/proxy/<child-id>/` 转发到已登记的子服务。内置代理支持 HTTP、SSE 和 WebSocket。访问子服务首页时使用末尾斜杠，便于浏览器正确解析相对路径。[HTTP 路由参考](xspawner/docs/PATH.md)
 
 主程序包内部按功能划分了多个子目录和模块。
 
@@ -47,7 +47,6 @@ XSpawner 的项目结构清晰，采用模块化设计：
 | :--------------- | :--- | :------------------------- |
 | `demo/`          | 目录 | 示例代码目录               |
 | `docs/`          | 目录 | 附加信息目录               |
-| `plugins/`       | 目录 | 插件目录，包含核心插件实现  |
 | `static/`        | 目录 | 静态文件目录               |
 | `__init__.py`    | 文件 | 包初始化文件               |
 | `__main__.py`    | 文件 | `python -m xspawner` 的服务进程入口 |
@@ -55,7 +54,7 @@ XSpawner 的项目结构清晰，采用模块化设计：
 | `constants.py`   | 文件 | 公共常量定义文件           |
 | `store.py`         | 文件 | SQL应用接口和对象关系映射文件 |
 | `service.py`     | 文件 | 生成 systemd 单元并管理服务和 socket 的内部模块 |
-| `xspawner.py`    | 文件 | Web 请求处理、应用编程接口和插件基类 |
+| `xspawner.py`    | 文件 | Web 请求处理、应用编程接口和应用基类 |
 
 服务状态通过 `Store` 存取。`getValues()` 默认读取未分组的键值。新增记录使用 `addValue()`，更新已有记录使用 `updateValue()`。子服务配置以 UUID 为主键写入 `Children` 分组，通过 `getValues(agg="Children")` 列出。分组、字段和返回值见 [Store 技术文档](xspawner/docs/TD.md#store)。
 

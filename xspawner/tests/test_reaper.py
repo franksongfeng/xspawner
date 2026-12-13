@@ -17,7 +17,7 @@ from xspawner.constants import Config
 
 try:
     from xspawner import xspawner as xs
-    from xspawner.plugins.administrator import administrator as admin
+    from xspawner import administrator as admin
 except Exception as exc:            # pragma: no cover - 仅影响依赖不全的开发机
     xs = None
     admin = None
@@ -38,7 +38,7 @@ class _NullLogger:
 
 def _config(**overrides):
     fields = dict(
-        id="admin", plugin="administrator", host="localhost", port=8000,
+        id="admin", app="administrator", host="localhost", port=8000,
         access="0.0.0.0", parent="", log=True, severity="info",
         ssl=False, certfile="", keyfile="", additional="",
     )

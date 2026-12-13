@@ -1,6 +1,6 @@
 # HTTP 路由参考
 
-`Administrator` 是 `administrator` 插件提供的默认根服务类。它继承 `Manager`，后者继承 `Worker`。`Worker` 和 `Manager` 是基类，服务实例由具体子类创建。下表按实现类列出项目内置路由。插件可以注册额外的 API 和页面，已加载插件的路由会在实例启动时挂载。
+`Administrator` 是核心模块 `xspawner.administrator` 提供的默认根服务类。它继承 `Manager`，后者继承 `Worker`。`Worker` 和 `Manager` 是基类，服务实例由具体子类创建。下表按实现类列出项目内置路由。应用可以注册额外的 API 和页面，已加载应用的路由会在实例启动时挂载。
 
 根服务的入口为 `<scheme>://<host>:<port>/`。根服务启用 TLS 并成功加载证书和私钥时使用 `https`，默认使用 `http`。对子服务发起外部请求时，将下表中的 path 接在根服务地址的 `/proxy/<id>` 后。
 
@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | `/` | GET | 默认首页。加载了自定义首页时，由该页面处理。 |
 | `/ping` | GET | 检查服务是否响应，返回 `pong`。 |
-| `/static/<path>` | GET、HEAD | 读取当前插件 `static/` 目录中的文件。 |
+| `/static/<path>` | GET、HEAD | 读取当前用户应用 `static/` 目录中的文件。 |
 | `/get_config` | GET、POST、OPTIONS | 返回当前实例的 `Config`。POST 请求体可传 `{}`。 |
 | `/get_info` | GET、POST、OPTIONS | 返回配置、对外地址 `addr`、进程号 `pid`、版本和启动时间等信息。POST 请求体可传 `{}`。 |
 
@@ -36,13 +36,15 @@
 | `/start_child` | GET、POST、OPTIONS | 用 `id` 启动已登记的子服务。创建子服务时用 POST 提交完整的 `Config` JSON。 |
 | `/upgrade_child` | GET、POST、OPTIONS | 用 `id` 热升级已登记的子服务。 |
 | `/stop_child` | GET、POST、OPTIONS | 用 `id` 停止子服务并移除登记。 |
-| `/test_child` | GET、POST、OPTIONS | 用 `id`、`plugin` 和 `port` 运行插件的测试。 |
-| `/deploy_child` | POST、OPTIONS | 用 `multipart/form-data` 上传插件文件，并提交 `id` 和 `port`，安装后启动子服务。 |
-| `/upload_plugin` | POST、OPTIONS | 用 `multipart/form-data` 上传 `.py` 或 `.zip` 插件文件。 |
-| `/download_plugin` | GET、POST、OPTIONS | 用 `plugin` 下载插件。包目录以 ZIP 附件返回，单文件插件以 Python 文件返回。 |
-| `/clean_plugin` | GET、POST、OPTIONS | 用 `plugin` 清理插件文件和已加载模块。 |
+| `/test_child` | GET、POST、OPTIONS | 用 `id`、`app` 和 `port` 运行应用的测试。 |
+| `/deploy_child` | POST、OPTIONS | 用 `multipart/form-data` 上传应用文件，并提交 `id` 和 `port`，安装后启动子服务。 |
+| `/upload_app` | POST、OPTIONS | 用 `multipart/form-data` 上传 `.py` 或 `.zip` 应用文件。 |
+| `/download_app` | GET、POST、OPTIONS | 用 `app` 下载应用。包目录以 ZIP 附件返回，单文件应用以 Python 文件返回。 |
+| `/clean_app` | GET、POST、OPTIONS | 用 `app` 清理应用文件和已加载模块。 |
 
 普通 API 的 GET 参数来自查询字符串，POST 参数来自 JSON 请求体。启动、升级、停止和清理操作宜使用 POST。上传时使用 `file` 作为文件表单字段。两个上传路由的业务请求需要 multipart POST。`OPTIONS` 是预检请求，返回 `204`，不会执行操作。
+
+`app` 是 application（应用）的名称。创建子服务时，完整 `Config` JSON 中也使用 `app` 字段。
 
 ## Administrator
 
@@ -51,8 +53,8 @@
 | Path | HTTP 方法 | 用途 |
 | --- | --- | --- |
 | `/` | GET | 管理首页，列出根服务和子服务。 |
-| `/start` | GET | 打开启动服务页面，可上传插件并创建子服务。 |
-| `/upgrade` | GET | 打开更新服务页面，可上传插件并热升级已登记的子服务。 |
+| `/start` | GET | 打开启动服务页面，可上传应用并创建子服务。 |
+| `/upgrade` | GET | 打开更新服务页面，可上传应用并热升级已登记的子服务。 |
 | `/stop` | GET | 打开停止服务页面。 |
 | `/trace` | GET | 打开日志页面。 |
 | `/debug` | GET | 打开 Python 调试页面。 |

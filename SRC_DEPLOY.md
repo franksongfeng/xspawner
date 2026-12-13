@@ -79,7 +79,7 @@ UBUNTU_VERSION="$UBUNTU_VERSION" XSPAWNER_IMAGE=xspawner:latest XSPAWNER_PUSH=fa
 
 ## 4. 启动 administrator 集群
 
-使用本地镜像 `xspawner:latest` 启动 `default` 集群。`cluster.sh` 使用 `administrator` 插件的 `Administrator` 类作为根服务。管理入口为 `http://127.0.0.1:8000/`，根服务已登记的子服务通过同一端口的 `/proxy/<id>/` 访问。[HTTP 路由参考](xspawner/docs/PATH.md)
+使用本地镜像 `xspawner:latest` 启动 `default` 集群。`cluster.sh` 使用内置 `Administrator` 作为根服务。管理入口为 `http://127.0.0.1:8000/`，根服务已登记的子服务通过同一端口的 `/proxy/<id>/` 访问。[HTTP 路由参考](xspawner/docs/PATH.md)
 
 ```bash
 CLUSTER=default
@@ -91,7 +91,7 @@ XSPAWNER_ACCESS=127.0.0.1 \
     ./deploy/cluster.sh "$CLUSTER" 127.0.0.1 "$PORT"
 ```
 
-数据保存在 `xspawner-<集群名>-data` 卷，插件保存在 `xspawner-<集群名>-plugins` 卷。
+数据保存在 `xspawner-<集群名>-data` 卷，应用保存在 `xspawner-<集群名>-apps` 卷。
 
 ## 5. 验证和访问
 

@@ -4,8 +4,11 @@
 
 """systemd socket activation 单元生成的测试。"""
 
+import json
+import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
@@ -16,7 +19,7 @@ from xspawner.service import generate_service_file, generate_socket_file
 
 def _config(**overrides):
     fields = dict(
-        id="demo", plugin="helloworld", host="localhost", port=9001,
+        id="demo", app="helloworld", host="localhost", port=9001,
         access="127.0.0.1", parent="admin", log=True, severity="info",
         ssl=False, certfile="", keyfile="", additional="",
     )
@@ -26,6 +29,52 @@ def _config(**overrides):
 
 @mock.patch.object(service, "CLUSTER", "cluster1")
 class UnitGenerationTests(unittest.TestCase):
+    def test_restore_recreates_only_registered_descendants(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            db_path = root / "cluster1.db"
+            parent = _config(id="parent", port=9001)
+            leaf = _config(id="leaf", parent="parent", port="9002", ssl=True)
+            conflict = _config(id="conflict", port=8000)
+            orphan = _config(id="orphan", parent="unreachable", port=9003)
+            with closing(sqlite3.connect(db_path)) as db, db:
+                for table, configs in (
+                    ("t_admin", (parent, conflict)),
+                    ("t_parent", (leaf,)),
+                    ("t_unreachable", (orphan,)),
+                ):
+                    db.execute(f"CREATE TABLE {table} (id TEXT, agg TEXT, value TEXT)")
+                    db.executemany(f"INSERT INTO {table} VALUES (?, ?, ?)", [
+                        (config.id, "Children", json.dumps(config._asdict()))
+                        for config in configs
+                    ])
+                legacy = _config(id="legacy", port=9004)._asdict()
+                legacy["plugin"] = legacy.pop("app")
+                db.execute("INSERT INTO t_admin VALUES (?, ?, ?)",
+                           ("legacy", "Children", json.dumps(legacy)))
+
+            original_db = db_path.read_bytes()
+            units = root / "units"
+            with mock.patch.object(service, "LOCAL_DB", db_path), \
+                    mock.patch.object(service, "SERVICE_DIR", str(units)), \
+                    mock.patch.object(Path, "symlink_to", autospec=True) as symlink:
+                self.assertEqual(service.restore_service_units(
+                    "admin", 8000, "https://xspawner.lan:8000"
+                ), 2)
+
+            self.assertEqual(db_path.read_bytes(), original_db)
+            self.assertIn("PartOf=cluster1-parent.service",
+                          (units / "cluster1-leaf.service").read_text())
+            self.assertIn('Environment="XSPAWNER_PARENT_ADDR=https://xspawner.lan:8000"',
+                          (units / "cluster1-leaf.service").read_text())
+            self.assertIn("ListenStream=127.0.0.1:9002",
+                          (units / "cluster1-leaf.socket").read_text())
+            symlink.assert_any_call(units / "sockets.target.wants/cluster1-leaf.socket",
+                                    units / "cluster1-leaf.socket")
+            self.assertFalse((units / "cluster1-conflict.service").exists())
+            self.assertFalse((units / "cluster1-orphan.service").exists())
+            self.assertFalse((units / "cluster1-legacy.service").exists())
+
     def test_service_requires_socket(self):
         text = generate_service_file(_config())
         self.assertIn("Requires=cluster1-admin.service cluster1-demo.socket", text)

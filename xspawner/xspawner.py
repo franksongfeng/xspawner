@@ -56,7 +56,8 @@ import pywebio.platform.tornado
 # Self Libraries
 from xspawner.log import Log # NOQA
 from xspawner.constants import (
-    CHILDREN_AGG, Config, LOCAL_DB_URL, LOG_FILE, LOOPBACK_HOST, PLUGIN_DIR, PLUGIN_PKG, RES_DIR_TEMP,
+    ADMINISTRATOR, CHILDREN_AGG, Config, LOCAL_DB_URL, LOG_FILE, LOOPBACK_HOST,
+    APP_DIR, RES_DIR_TEMP,
     local_service_config,
 )
 from xspawner.store import open_database, config_to_dict, value_to_config, is_config_data, set_store_table, Store #NOQA
@@ -64,9 +65,10 @@ from xspawner.store import set_store_logger
 from xspawner.store import get_service_values, get_sqlite_change_counters, list_tables
 from xspawner.service import open_service, close_service, get_service_status, upgrade_service # NOQA
 from xspawner.misc import getSSLContext, zip_folder, make_multipart_request, parse_reply, get_file_type, is_module_available, is_port_used, getWorkDir, get_similar_cls # NOQA
+from xspawner.misc import service_module_name
 from xspawner.validation import ( # NOQA
-    RESERVED_PLUGIN_NAMES, is_valid_plugin_name, is_valid_port,
-    is_valid_service_id, plugin_realpath,
+    RESERVED_APP_NAMES, is_valid_app_name, is_valid_port,
+    is_valid_service_id, app_realpath,
 )
 
 
@@ -173,7 +175,7 @@ def _package_exports_manager(pkg_root, candidates):
 def _normalize_package_exports(pkg_root, stem):
     """包内类只在子模块、__init__.py 未导出时，生成最小导出语句。
 
-    某些历史插件包的 __init__.py 只有版本号甚至引用了不存在的模块，
+    某些历史应用包的 __init__.py 只有版本号甚至引用了不存在的模块，
     Worker 在包顶层找不到 Manager 类；这里根据子模块中的类补一条
     ``from .module import Class``，使包可以直接被加载。
     """
@@ -194,13 +196,13 @@ def _normalize_package_exports(pkg_root, stem):
         f.write("from {} import {}\n".format(chosen[0], chosen[1]))
 
 
-def _stage_plugin_package(stem, ext, fdata):
+def _stage_app_package(stem, ext, fdata):
     """把上传内容暂存为 <stem>/ 包目录，返回 staging 根目录。
 
     .py 会写入 <stem>/__init__.py；.zip 必须包含 <stem>/__init__.py。
-    调用方负责把 staging/<stem> 移动到插件目录并覆盖旧版本。
+    调用方负责把 staging/<stem> 移动到应用目录并覆盖旧版本。
     """
-    root = os.path.realpath(PLUGIN_DIR)
+    root = os.path.realpath(APP_DIR)
     staging = tempfile.mkdtemp(
         prefix=".xspawner-{}-".format(stem), dir=root)
     try:
@@ -219,7 +221,7 @@ def _stage_plugin_package(stem, ext, fdata):
                     if not entry:
                         continue
                     try:
-                        plugin_realpath(entry)
+                        app_realpath(entry)
                     except ValueError:
                         raise ValueError(
                             "zip entry escapes: {}".format(entry))
@@ -234,14 +236,14 @@ def _stage_plugin_package(stem, ext, fdata):
                         "zip has no {} directory".format(stem))
         else:
             raise ValueError(
-                "unsupported plugin file type: {}".format(ext))
+                "unsupported app file type: {}".format(ext))
         return staging
     except Exception:
         shutil.rmtree(staging, ignore_errors=True)
         raise
 
 
-class PluginDependencyError(RuntimeError):
+class AppDependencyError(RuntimeError):
     """无法解析或安装 PEP 723 依赖。"""
 
 
@@ -251,7 +253,7 @@ def _get_script_requirements(code, filename):
         from pipx.commands.run import _get_requirements_from_script
         return _get_requirements_from_script(code) or []
     except Exception as e:
-        raise PluginDependencyError(f"Invalid PEP 723 metadata in {filename}: {e}") from e
+        raise AppDependencyError(f"Invalid PEP 723 metadata in {filename}: {e}") from e
 
 
 def _install_requirements(requirements):
@@ -264,16 +266,16 @@ def _install_requirements(requirements):
             timeout=300)
     except subprocess.CalledProcessError as e:
         detail = (e.stderr or e.stdout or "").strip()
-        raise PluginDependencyError(
+        raise AppDependencyError(
             f"pip failed with exit code {e.returncode}: {detail[-2000:]}") from e
     except subprocess.TimeoutExpired as e:
-        raise PluginDependencyError("pip installation timed out after 300 seconds") from e
+        raise AppDependencyError("pip installation timed out after 300 seconds") from e
     except OSError as e:
-        raise PluginDependencyError(f"Could not run pip: {e}") from e
+        raise AppDependencyError(f"Could not run pip: {e}") from e
     importlib.invalidate_caches()
 
 
-def _install_plugin_dependencies(pkg_stage):
+def _install_app_dependencies(pkg_stage):
     requirements = {}
     for directory, dirs, files in os.walk(pkg_stage):
         dirs.sort()
@@ -286,16 +288,16 @@ def _install_plugin_dependencies(pkg_stage):
                 with tokenize.open(path) as source:
                     code = source.read()
             except Exception as e:
-                raise PluginDependencyError(f"Could not read {module}: {e}") from e
+                raise AppDependencyError(f"Could not read {module}: {e}") from e
             for requirement in _get_script_requirements(code, module):
                 requirements[requirement] = None
     _install_requirements(requirements)
 
 
-def _plugin_class_available(stem):
+def _app_class_available(stem):
     """重新导入 <stem>/ 包，检查其中是否存在 Manager 子类。"""
     importlib.invalidate_caches()
-    mod_name = "{}.{}".format(PLUGIN_PKG, stem)
+    mod_name = service_module_name(stem)
     for name in list(sys.modules):
         if name == mod_name or name.startswith(mod_name + "."):
             sys.modules.pop(name, None)
@@ -356,11 +358,11 @@ class HomePageHandler(tornado.web.RequestHandler):
 
 
 class ResourceHandler(tornado.web.StaticFileHandler):
-    """插件静态文件处理器，挂载在 ``/static/(.*)``。
+    """应用静态文件处理器，挂载在 ``/static/(.*)``。
 
     映射关系::
 
-        /static/<path>  ->  xspawner/plugins/<plugin>/static/<path>
+        /static/<path>  ->  APP_DIR/<app>/static/<path>
 
     根目录在 ``Worker.__init__`` 中解析为绝对路径（``os.path.abspath``），
     因此不受服务工作目录变化影响；路径穿越、目录访问由
@@ -933,15 +935,14 @@ class Worker(Workerable):
             handlers.append((path, ApiHandler))
         for path in UiHandler.path_map:
             handlers.append((path, UiHandler(path, self)))
-        # 插件 static 子目录：/static/(.*) -> xspawner/plugins/<plugin>/static/(.*)
-        # 解析成绝对路径，避免服务工作目录变化导致静态文件 404。
-        static_dir = os.path.abspath(RES_DIR_TEMP.format(config.plugin))
         # fixed handlers are at the bottom
         handlers.extend([
             (r"/", HomePageHandler),
-            (r"/static/(.*)", ResourceHandler, {"path": static_dir}),
             (r"/ping", PingPongHandler)
         ])
+        if config.app != ADMINISTRATOR:
+            static_dir = os.path.abspath(RES_DIR_TEMP.format(config.app))
+            handlers.append((r"/static/(.*)", ResourceHandler, {"path": static_dir}))
         proxy_manager = self if isinstance(self, Manager) and not config.parent else None
         if proxy_manager is not None:
             handlers.append((ProxyHandler.PREFIX + r"/([^/]+)/?(.*)", ProxyHandler))
@@ -1041,7 +1042,7 @@ class Worker(Workerable):
                 params = make_cbf_params(fun, ct, body)
                 if isinstance(params, tuple):
                     args = (self, headers, *params) if params else (self,)
-                    # 插件任务取消作为本次请求的结果；消费者自身取消仍向外传播。
+                    # 应用任务取消作为本次请求的结果；消费者自身取消仍向外传播。
                     handler = tornado.gen.convert_yielded(call_cbf(fun, *args))
                     completed = tornado.concurrent.Future()
                     tornado.concurrent.future_add_done_callback(
@@ -1247,10 +1248,11 @@ class Worker(Workerable):
         self.iLog("add_store BEG")
         try:
             connection_str = LOCAL_DB_URL
-            plugin_module = "{}.{}".format(PLUGIN_PKG, self._config.plugin)
+            app = self._config.app
+            app_module = None if app == ADMINISTRATOR else service_module_name(app)
             # 每个服务实例用自己的状态表 t_<服务标识>，必须在建表前设定
             set_store_table(self._config.id)
-            await open_database(connection_str, plugin_module=plugin_module)
+            await open_database(connection_str, app_module=app_module)
             # 服务自身的配置在 self._config 中；
             # 子服务的配置由父服务（一般是 administrator）创建时写入状态表。
             self.iLog("add_store END")
@@ -1382,9 +1384,11 @@ class Worker(Workerable):
         return self.__class__.__name__
 
     def getVersion(self):
-        plugin_vsn_path = "{}.{}.__version__".format(PLUGIN_PKG, self._config.plugin)
-        if is_module_available(plugin_vsn_path):
-            vsn_mod = importlib.import_module(plugin_vsn_path)
+        app = self._config.app
+        module_name = service_module_name(app)
+        app_vsn_path = module_name if app == ADMINISTRATOR else f"{module_name}.__version__"
+        if is_module_available(app_vsn_path):
+            vsn_mod = importlib.import_module(app_vsn_path)
             if hasattr(vsn_mod, "__version__"):
                 return vsn_mod.__version__
         return "undefined"
@@ -1560,7 +1564,7 @@ class Manager(Worker): # NOQA
             self._reaping = False
 
     async def _remove_dead_child(self, child_id, key):
-        """清理失效子服务：删除残留 unit 和状态表记录（保留插件文件）。"""
+        """清理失效子服务：删除残留 unit 和状态表记录（保留应用文件）。"""
         self.wLog("removing dead child {}".format(child_id))
         try:
             if not close_service(child_id):
@@ -1612,7 +1616,7 @@ class Manager(Worker): # NOQA
             return False
 
         if not is_valid_service_id(child_config.id) \
-                or not is_valid_plugin_name(child_config.plugin) \
+                or not is_valid_app_name(child_config.app) \
                 or not is_valid_port(child_config.port) \
                 or child_config.port == self._config.port:
             self.eLog("Failed to start child, invalid config: {}".format(child_config))
@@ -1675,7 +1679,7 @@ class Manager(Worker): # NOQA
     async def _upgrade_child(self, headers: dict, data: dict):
         """热升级子服务：systemd socket 保持监听，只重启服务进程。
 
-        插件文件已更新到插件目录后调用；重启窗口内的新连接由 systemd
+        应用文件已更新到应用目录后调用；重启窗口内的新连接由 systemd
         socket 的内核队列接住，不会出现 connection refused。
         """
         self.iLog("{}::_upgrade_child BEG {}".format(self.__class__.__name__, data))
@@ -1698,7 +1702,7 @@ class Manager(Worker): # NOQA
         child_config = value_to_config(value)
 
         if not is_valid_service_id(child_config.id) \
-                or not is_valid_plugin_name(child_config.plugin) \
+                or not is_valid_app_name(child_config.app) \
                 or not is_valid_port(child_config.port):
             self.eLog("Failed to upgrade child, invalid config")
             return False
@@ -1730,7 +1734,7 @@ class Manager(Worker): # NOQA
         exclude_pid 用于升级场景：旧进程在优雅退出期间仍可能响应 /get_info，
         必须等到 PID 变化，才说明新进程已经接管。
         service_id 非空时同时检查 systemd 状态；服务进入 failed 后立即返回，
-        避免在插件加载失败时干等完整超时。
+        避免在应用加载失败时干等完整超时。
         只接受与 service_id 相符的实例响应。
         """
         deadline = time.time() + timeout
@@ -1836,20 +1840,20 @@ class Manager(Worker): # NOQA
         一步部署并启动子服务。
         近支持直接上传文件: 传 fdata / fname / fargs
         参数:
-          - fdata/fname/fargs: 与 /upload_plugin 一致，直接提供文件内容，且fargs中包含服务的 id & port。
+          - fdata/fname/fargs: 与 /upload_app 一致，直接提供文件内容，且fargs中包含服务的 id & port。
         """
         self.iLog("{}::_deploy_child BEG".format(self.__class__.__name__))
         if fdata is None:
-            self.eLog("Error: no plugin payload {}".format(fname))
+            self.eLog("Error: no app payload {}".format(fname))
             return False
 
         if fname is None:
-            self.eLog("Error: no plugin name {}".format(fname))
+            self.eLog("Error: no app name {}".format(fname))
             return False
 
-        plugin_id = os.path.splitext(os.path.basename(fname))[0]
-        if not is_valid_plugin_name(plugin_id):
-            self.eLog("deploy_child: invalid plugin name in file name: {!r}".format(plugin_id))
+        app_id = os.path.splitext(os.path.basename(fname))[0]
+        if not is_valid_app_name(app_id):
+            self.eLog("deploy_child: invalid app name in file name: {!r}".format(app_id))
             return False
 
         if fargs is None:
@@ -1893,18 +1897,18 @@ class Manager(Worker): # NOQA
                 return False
 
         try:
-            installed = await self._install_plugin(
+            installed = await self._install_app(
                 fdata, fname, fargs, validate=True, install_dependencies=True)
-        except PluginDependencyError as e:
-            self.eLog(f"Could not install dependencies for {plugin_id}: {e}")
+        except AppDependencyError as e:
+            self.eLog(f"Could not install dependencies for {app_id}: {e}")
             return False
         if not installed:
-            self.eLog("Error: failed to upload plugin {}".format(plugin_id))
+            self.eLog("Error: failed to upload app {}".format(app_id))
             return False
 
 
         child_config = self._make_child_config(
-            plugin=plugin_id,
+            app=app_id,
             id=child_id,
             port=child_port
         )
@@ -1935,26 +1939,26 @@ class Manager(Worker): # NOQA
         return False
 
 
-    @ApiHandler.route("/clean_plugin")
-    async def _clean_plugin(self, headers: dict, data: dict):
-        self.iLog("{}::_clean_plugin BEG {}".format(self.__class__.__name__, data))
-        if "plugin" not in data or not data["plugin"]:
-            self.wLog(f"Miss plugin in data {data}")
+    @ApiHandler.route("/clean_app")
+    async def _clean_app(self, headers: dict, data: dict):
+        self.iLog("{}::_clean_app BEG {}".format(self.__class__.__name__, data))
+        if "app" not in data or not data["app"]:
+            self.wLog(f"Miss app in data {data}")
             return False
 
-        srvapp = data["plugin"]
-        if not is_valid_plugin_name(srvapp):
-            self.eLog(f"refuse to clean invalid plugin name: {srvapp!r}")
+        srvapp = data["app"]
+        if not is_valid_app_name(srvapp):
+            self.eLog(f"refuse to clean invalid app name: {srvapp!r}")
             return False
-        if srvapp in RESERVED_PLUGIN_NAMES:
+        if srvapp in RESERVED_APP_NAMES:
             self.wLog("refuse to clean spawner itself")
             return False
 
         try:
-            pkgdir = plugin_realpath(srvapp)
-            modfile = plugin_realpath(srvapp + ".py")
+            pkgdir = app_realpath(srvapp)
+            modfile = app_realpath(srvapp + ".py")
         except ValueError as e:
-            self.eLog(f"refuse to clean plugin {srvapp!r}: {e}")
+            self.eLog(f"refuse to clean app {srvapp!r}: {e}")
             return False
 
         if os.path.isdir(pkgdir):
@@ -1967,33 +1971,33 @@ class Manager(Worker): # NOQA
             self.iLog(f"file {modfile} doesnt exist")
 
         # 清掉已加载的模块（含子模块），下次导入时重新读文件。
-        prefix = "{}.{}".format(PLUGIN_PKG, srvapp)
+        prefix = service_module_name(srvapp)
         for name in list(sys.modules):
             if name == prefix or name.startswith(prefix + "."):
                 del sys.modules[name]
         sys.modules.pop("test", None)
 
-        self.iLog("{}::_clean_plugin END".format(self.__class__.__name__))
+        self.iLog("{}::_clean_app END".format(self.__class__.__name__))
         return True
 
 
-    @ApiHandler.route("/download_plugin")
-    async def _download_plugin(self, headers: dict, data: dict):
-        self.iLog("{}::_download_plugin BEG {}".format(self.__class__.__name__, data))
-        if "plugin" not in data or not data["plugin"]:
-            self.wLog(f"Miss plugin in data {data}")
+    @ApiHandler.route("/download_app")
+    async def _download_app(self, headers: dict, data: dict):
+        self.iLog("{}::_download_app BEG {}".format(self.__class__.__name__, data))
+        if "app" not in data or not data["app"]:
+            self.wLog(f"Miss app in data {data}")
             return False
-        srvapp = data["plugin"]
-        if not is_valid_plugin_name(srvapp):
-            self.eLog(f"refuse to download invalid plugin name: {srvapp!r}")
+        srvapp = data["app"]
+        if not is_valid_app_name(srvapp):
+            self.eLog(f"refuse to download invalid app name: {srvapp!r}")
             return False
 
         try:
-            pkgdir = plugin_realpath(srvapp)
-            modfile = plugin_realpath(srvapp + ".py")
-            zippath = plugin_realpath(srvapp + ".zip")
+            pkgdir = app_realpath(srvapp)
+            modfile = app_realpath(srvapp + ".py")
+            zippath = app_realpath(srvapp + ".zip")
         except ValueError as e:
-            self.eLog(f"refuse to download plugin {srvapp!r}: {e}")
+            self.eLog(f"refuse to download app {srvapp!r}: {e}")
             return False
 
         if os.path.isdir(pkgdir):
@@ -2002,7 +2006,7 @@ class Manager(Worker): # NOQA
                 self.iLog(f"directory {pkgdir} is zipped to {zippath}")
                 with open(zippath, 'rb') as f:
                     fdata = f.read()
-                self.dLog("{}::_download_plugin END {}".format(self.__class__.__name__, os.path.basename(zippath)))
+                self.dLog("{}::_download_app END {}".format(self.__class__.__name__, os.path.basename(zippath)))
                 return (fdata, os.path.basename(zippath))
             finally:
                 if os.path.exists(zippath):
@@ -2011,43 +2015,43 @@ class Manager(Worker): # NOQA
             self.iLog(f"file {modfile} is found")
             with open(modfile, 'rb') as f:
                 fdata = f.read()
-            self.dLog("{}::_download_plugin END {}".format(self.__class__.__name__, os.path.basename(modfile)))
+            self.dLog("{}::_download_app END {}".format(self.__class__.__name__, os.path.basename(modfile)))
             return (fdata, os.path.basename(modfile))
         else:
             self.wLog(f"file {modfile} doesnt exist")
-        self.iLog("{}::_download_plugin END".format(self.__class__.__name__))
+        self.iLog("{}::_download_app END".format(self.__class__.__name__))
         return False
 
 
-    @ApiHandler.route("/upload_plugin")
-    async def _upload_plugin(self, headers: dict, fdata: bytes, fname: str, fargs: dict):
-        # /upload_plugin 是通用上传接口，保持原有 4 参数签名；
-        # 需要校验/回滚的创建、升级、部署走 _install_plugin(validate=True)。
-        return await self._install_plugin(
+    @ApiHandler.route("/upload_app")
+    async def _upload_app(self, headers: dict, fdata: bytes, fname: str, fargs: dict):
+        # /upload_app 是通用上传接口，保持原有 4 参数签名；
+        # 需要校验/回滚的创建、升级、部署走 _install_app(validate=True)。
+        return await self._install_app(
             fdata, fname, fargs, validate=False)
 
-    async def _install_plugin(self, fdata: bytes, fname: str, fargs: dict,
+    async def _install_app(self, fdata: bytes, fname: str, fargs: dict,
                               validate: bool = False,
                               expected_class: str = None,
                               install_dependencies: bool = False):
-        self.iLog("{}::_install_plugin BEG {} {} {}".format(self.__class__.__name__, len(fdata), fname, fargs))
+        self.iLog("{}::_install_app BEG {} {} {}".format(self.__class__.__name__, len(fdata), fname, fargs))
         fname = os.path.basename(fname)          # ← 入口统一 sanitize
         stem, ext = os.path.splitext(fname)
         ext = ext.lower()
-        if not is_valid_plugin_name(stem):
-            self.eLog(f"refuse to upload invalid plugin name: {fname!r}")
+        if not is_valid_app_name(stem):
+            self.eLog(f"refuse to upload invalid app name: {fname!r}")
             return False
         if ext not in (".py", ".zip"):
             self.eLog(
-                f"refuse to upload unsupported plugin file: {fname!r} "
+                f"refuse to upload unsupported app file: {fname!r} "
                 f"(expect .py or .zip)")
             return False
 
         try:
-            pkgdir = plugin_realpath(stem)
-            modfile = plugin_realpath(stem + ".py")
+            pkgdir = app_realpath(stem)
+            modfile = app_realpath(stem + ".py")
         except ValueError as e:
-            self.eLog(f"refuse to write plugin {fname!r}: {e}")
+            self.eLog(f"refuse to write app {fname!r}: {e}")
             return False
 
         # 统一安装为同名包目录：
@@ -2055,9 +2059,9 @@ class Manager(Worker): # NOQA
         #   - zip 必须提供 <stem>/__init__.py。
         # 先写 staging，再整体覆盖目的目录，避免 .py 与同名目录互相遮蔽。
         try:
-            staging = _stage_plugin_package(stem, ext, fdata)
+            staging = _stage_app_package(stem, ext, fdata)
         except (ValueError, zipfile.BadZipFile, OSError) as e:
-            self.eLog(f"refuse plugin {fname!r}: {e}")
+            self.eLog(f"refuse app {fname!r}: {e}")
             return False
 
         staged = os.path.join(staging, stem)
@@ -2080,7 +2084,7 @@ class Manager(Worker): # NOQA
         try:
             if install_dependencies:
                 loop = tornado.ioloop.IOLoop.current()
-                await loop.run_in_executor(None, _install_plugin_dependencies, staged)
+                await loop.run_in_executor(None, _install_app_dependencies, staged)
             if ext == ".zip":
                 _normalize_package_exports(staged, stem)
 
@@ -2088,7 +2092,7 @@ class Manager(Worker): # NOQA
             if validate:
                 # 升级/创建带校验时先备份旧版本；新包没有 Manager 类则回滚。
                 backup_dir = tempfile.mkdtemp(
-                    prefix=".xspawner-old-", dir=os.path.realpath(PLUGIN_DIR))
+                    prefix=".xspawner-old-", dir=os.path.realpath(APP_DIR))
                 if os.path.isdir(pkgdir):
                     shutil.move(pkgdir, os.path.join(backup_dir, stem))
                 if os.path.isfile(modfile):
@@ -2109,7 +2113,7 @@ class Manager(Worker): # NOQA
                             os.path.join(pkgdir, entry))
 
             if validate:
-                new_cls = _plugin_class_available(stem)
+                new_cls = _app_class_available(stem)
                 reason = None
                 if new_cls is None:
                     reason = "no Manager class"
@@ -2119,10 +2123,10 @@ class Manager(Worker): # NOQA
                 if reason:
                     _restore_backup()
                     self.eLog(
-                        "plugin {} rejected: {}; old version restored".format(
+                        "app {} rejected: {}; old version restored".format(
                             stem, reason))
                     return False
-        except PluginDependencyError:
+        except AppDependencyError:
             raise
         except Exception as e:
             if replacing:
@@ -2130,10 +2134,10 @@ class Manager(Worker): # NOQA
                     _restore_backup()
                 except Exception:
                     self.eLog(
-                        "restore plugin {} failed: {}".format(
+                        "restore app {} failed: {}".format(
                             stem, traceback.format_exc()))
             self.eLog(
-                "install plugin package {} failed: {}: {}".format(
+                "install app package {} failed: {}: {}".format(
                     pkgdir, type(e).__name__, e))
             return False
         finally:
@@ -2141,28 +2145,30 @@ class Manager(Worker): # NOQA
             if backup_dir:
                 shutil.rmtree(backup_dir, ignore_errors=True)
 
-        self.iLog(f"installed plugin package {pkgdir}")
-        self.iLog("{}::_install_plugin END".format(self.__class__.__name__))
+        self.iLog(f"installed app package {pkgdir}")
+        self.iLog("{}::_install_app END".format(self.__class__.__name__))
         return True
 
 
     @ApiHandler.route("/test_child")
     async def _test_child(self, headers: dict, data: dict):
         self.iLog("{}::_test_child BEG {}".format(self.__class__.__name__, data))
-        if "plugin" not in data \
+        if "app" not in data \
         or "port" not in data \
         or "id" not in data:
-            self.wLog(f"Miss plugin or port or id in data: {data}")
+            self.wLog(f"Miss app or port or id in data: {data}")
             return True
 
-        if not is_valid_plugin_name(data["plugin"]) \
+        if not is_valid_app_name(data["app"]) \
                 or not is_valid_service_id(data["id"]) \
                 or not is_valid_port(data["port"]):
-            self.eLog(f"invalid plugin/id/port in data: {data}")
+            self.eLog(f"invalid app/id/port in data: {data}")
             return False
 
+        if data["app"] == ADMINISTRATOR:
+            return True
         try:
-            test_dir = plugin_realpath(data["plugin"], "tests")
+            test_dir = app_realpath(data["app"], "tests")
         except ValueError as e:
             self.eLog(f"invalid test dir: {e}")
             return False
@@ -2177,7 +2183,7 @@ class Manager(Worker): # NOQA
                 result = runner.run(suite)
                 self.iLog("unittest result {}".format(result))
                 if result.errors or result.failures:
-                    self.eLog("unittest upon service {}={} failed.".format(data["plugin"], data["id"]))
+                    self.eLog("unittest upon service {}={} failed.".format(data["app"], data["id"]))
                     return False
                 else:
                     self.iLog("unittest passed.")
@@ -2202,7 +2208,7 @@ class Manager(Worker): # NOQA
 # Functions
 ##############################################################################
 
-# Keep existing plugins that import the former base class working.
+# Keep existing apps that import the former base class working.
 Spawner = Manager
 
 

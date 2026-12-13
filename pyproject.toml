@@ -38,11 +38,7 @@ Home = "https://github.com/franksongfeng/xspawner"
 
 [tool.setuptools]
 # packages = {find = {where = ["xspawner"]}}
-packages = [
-    "xspawner",
-    "xspawner.plugins",
-    "xspawner.plugins.administrator"
-]
+packages = ["xspawner"]
 
 [tool.setuptools.package-data]
 xspawner = [

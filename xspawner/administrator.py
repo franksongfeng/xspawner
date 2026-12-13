@@ -32,13 +32,16 @@ import tornado.ioloop
 
 from xspawner.service import get_service_status_text_async
 from xspawner.xspawner import (
-    PluginDependencyError, Manager, UiHandler, _get_script_requirements,
+    AppDependencyError, Manager, UiHandler, _get_script_requirements,
     _install_requirements,
 )
 from xspawner.log import LEVELS #NOQA
 from xspawner.misc import trim_code, filter_logs, delete_file, get_similar_cls, is_port_used # NOQA
+from xspawner.misc import service_module_name
 from xspawner.constants import * # NOQA
-from xspawner.validation import is_valid_plugin_name, RESERVED_PLUGIN_NAMES
+from xspawner.validation import is_valid_app_name, RESERVED_APP_NAMES
+
+__version__ = "0.1.1"
 
 ##############################################################################
 # Constants
@@ -298,12 +301,12 @@ class Administrator(Manager): # NOQA
                     required=False
                 ),
                 file_upload(
-                    label="插件源码",
+                    label="应用源码",
                     name="source",
                     accept=[".py", ".zip"],
                     multiple=False,
                     max_size="10M",
-                    placeholder="选择 Python 源文件（.py）或 ZIP 插件包（.zip）",
+                    placeholder="选择 Python 源文件（.py）或 ZIP 应用包（.zip）",
                     help_text="支持拖拽文件到此区域",
                     required=True
                 ),
@@ -346,30 +349,30 @@ class Administrator(Manager): # NOQA
                 return
 
         try:
-            target_fname = _get_plugin_upload_target(source)
+            target_fname = _get_app_upload_target(source)
         except ValueError as e:
             put_error(str(e))
             return
         stem = os.path.splitext(target_fname)[0]
 
         try:
-            uploaded = await self._install_plugin(
+            uploaded = await self._install_app(
                 source["content"], target_fname, {}, validate=True, install_dependencies=True)
-        except PluginDependencyError as e:
+        except AppDependencyError as e:
             self.eLog(f"Could not install dependencies for {target_fname}: {e}")
-            put_error(f"安装插件依赖失败：{e}")
+            put_error(f"安装应用依赖失败：{e}")
             return
         except Exception as e:
-            self.eLog("upload plugin {} failed: {}: {}".format(
+            self.eLog("upload app {} failed: {}: {}".format(
                 target_fname, type(e).__name__, e))
-            put_error("Failed to upload plugin {}".format(target_fname))
+            put_error("Failed to upload app {}".format(target_fname))
             return
         if not uploaded:
-            put_error("Failed to upload plugin {}".format(target_fname))
+            put_error("Failed to upload app {}".format(target_fname))
             return
 
-        pkgfname = os.path.join(PLUGIN_DIR, stem)
-        srvcls = _get_plugin_class(stem)
+        pkgfname = os.path.join(APP_DIR, stem)
+        srvcls = _get_app_class(stem)
         if not srvcls:
             put_error('No required service class in package {}!'.format(pkgfname))
             self.eLog('No required service class in package {}!'.format(pkgfname))
@@ -381,19 +384,10 @@ class Administrator(Manager): # NOQA
         except Exception as e:
             self.eLog("Tortoise.init_models failed: {}: {}".format(type(e).__name__, e))
 
-        topmod = srvcls.__module__
-        self.dLog(f"topmod: {topmod}")
-        if len(topmod.split(".")) <= 2: 
-            put_error('Wrong mod path {}!'.format(topmod))
-            return
-
-        srvapp = topmod.split(".")[2]
-        self.iLog(f"srvapp: {srvapp}")
-
         # start child and get its pid
         child_config = self._make_child_config(
             id=srvname,
-            plugin=srvapp,
+            app=stem,
             port=srvport,
             log=True,
             severity=srvseverity,
@@ -412,9 +406,9 @@ class Administrator(Manager): # NOQA
                 if is_port_used(srvport):
                     if await self._stop_child(None, {"id": srvname}):
                         put_warning("service {} was stopped.".format(srvname))
-                        if srvapp not in ["administrator"]:
-                            if await self._clean_plugin(None, {"plugin": srvapp}):
-                                put_info("Plugin {} was cleaned.".format(srvapp))
+                        if stem != ADMINISTRATOR:
+                            if await self._clean_app(None, {"app": stem}):
+                                put_info("App {} was cleaned.".format(stem))
                 return
             put_success("Service {} started successfully on port {}.".format(srvname, srvport))
             self.iLog("{}::_start END".format(self.__class__.__name__))
@@ -425,7 +419,7 @@ class Administrator(Manager): # NOQA
     @UiHandler.route("/upgrade")
     @config(theme="yeti")
     async def _upgrade(self):
-        """选择已登记的子服务并上传新插件源码，触发热更新。"""
+        """选择已登记的子服务并上传新应用源码，触发热更新。"""
         self.iLog("{}::_upgrade BEG".format(self.__class__.__name__))
         set_env(title="更新服务", output_animation=False)
         put_html(f'<style>{CSS}</style>')
@@ -447,13 +441,13 @@ class Administrator(Manager): # NOQA
                     help_text="只能选择已经登记过的子服务",
                 ),
                 file_upload(
-                    label="插件源码",
+                    label="应用源码",
                     name="source",
                     accept=[".py", ".zip"],
                     multiple=False,
                     max_size="10M",
-                    placeholder="选择新的 Python 源文件（.py）或 ZIP 插件包（.zip）",
-                    help_text="上传后会覆盖该服务的插件并触发热更新",
+                    placeholder="选择新的 Python 源文件（.py）或 ZIP 应用包（.zip）",
+                    help_text="上传后会覆盖该服务的应用并触发热更新",
                     required=True,
                 ),
             ]
@@ -472,26 +466,26 @@ class Administrator(Manager): # NOQA
 
         source = data.get("source")
         if not source:
-            put_error("请上传插件源码")
+            put_error("请上传应用源码")
             return
         value = await self.getChildConfig(srv_id)
         if value is None:
             put_error("服务 {} 的登记信息不存在".format(srv_id))
             return
-        plugin = value.get("plugin") or ""
-        if not is_valid_plugin_name(plugin):
-            put_error("服务 {} 的插件名无效".format(srv_id))
+        app = value.get("app") or ""
+        if not is_valid_app_name(app):
+            put_error("服务 {} 的应用名无效".format(srv_id))
             return
-        if plugin in RESERVED_PLUGIN_NAMES:
-            put_error("不能更新系统保留插件 {}".format(plugin))
+        if app in RESERVED_APP_NAMES:
+            put_error("不能更新系统保留应用 {}".format(app))
             return
         try:
-            target_fname = _get_plugin_upload_target(source, expected_plugin=plugin)
+            target_fname = _get_app_upload_target(source, expected_app=app)
         except ValueError as e:
             put_error(str(e))
             return
 
-        # 更新必须保持同一个类名，避免同名插件下服务类型被悄悄替换。
+        # 更新必须保持同一个类名，避免同名应用下服务类型被悄悄替换。
         old_class = None
         child_addr = self.getLocalAddr(value.get("port"))
         try:
@@ -503,26 +497,26 @@ class Administrator(Manager): # NOQA
         except Exception as e:
             self.wLog("get_info from {} failed: {}".format(child_addr, e))
         if not old_class:
-            old_cls = _get_plugin_class(plugin)
+            old_cls = _get_app_class(app)
             if old_cls is not None:
                 old_class = old_cls.__name__
         if not old_class:
             put_error("无法确定服务 {} 当前类名，拒绝更新".format(srv_id))
             return
 
-        put_info("正在上传插件源码并更新 {} ...".format(srv_id))
+        put_info("正在上传应用源码并更新 {} ...".format(srv_id))
         try:
-            if not await self._install_plugin(
+            if not await self._install_app(
                     source["content"], target_fname, {},
                     validate=True, expected_class=old_class, install_dependencies=True):
                 put_error(
-                    "插件上传失败：新插件必须导出与当前服务相同的类名 {}".format(
+                    "应用上传失败：新应用必须导出与当前服务相同的类名 {}".format(
                         old_class))
                 return
             res = await self._upgrade_child(None, {"id": srv_id})
-        except PluginDependencyError as e:
+        except AppDependencyError as e:
             self.eLog(f"Could not install dependencies for {target_fname}: {e}")
-            put_error(f"安装插件依赖失败：{e}")
+            put_error(f"安装应用依赖失败：{e}")
             return
         except Exception as e:
             self.eLog(traceback.format_exc())
@@ -678,7 +672,7 @@ class Administrator(Manager): # NOQA
                 result = eval(compiled, ns, ns)
                 if inspect.iscoroutine(result):
                     await result
-        except PluginDependencyError as e:
+        except AppDependencyError as e:
             self.eLog(f"Could not install debug dependencies: {e}")
             put_error(f"调试依赖安装失败：{e}")
             return
@@ -772,19 +766,19 @@ class Administrator(Manager): # NOQA
 # Functions
 ##############################################################################
 
-def _get_plugin_upload_target(source, expected_plugin=None):
-    """获取传给安装器的规范文件名，ZIP 的插件名取自归档目录。"""
+def _get_app_upload_target(source, expected_app=None):
+    """获取传给安装器的规范文件名，ZIP 的应用名取自归档目录。"""
     fname = os.path.basename(source.get("filename") or "")
     stem, ext = os.path.splitext(fname)
     ext = ext.lower()
     if ext not in (".py", ".zip"):
-        raise ValueError("插件源码文件扩展名必须为 .py 或 .zip")
+        raise ValueError("应用源码文件扩展名必须为 .py 或 .zip")
 
     content = io.BytesIO(source["content"])
     if ext == ".py":
         if zipfile.is_zipfile(content):
-            raise ValueError("ZIP 插件包的文件扩展名必须为 .zip")
-        return "{}.py".format(expected_plugin or stem)
+            raise ValueError("ZIP 应用包的文件扩展名必须为 .zip")
+        return "{}.py".format(expected_app or stem)
 
     try:
         with zipfile.ZipFile(content) as archive:
@@ -794,39 +788,39 @@ def _get_plugin_upload_target(source, expected_plugin=None):
                 if path == "__init__.py":
                     packages.add(package)
     except zipfile.BadZipFile as e:
-        raise ValueError("请上传有效的 ZIP 插件包（.zip）") from e
+        raise ValueError("请上传有效的 ZIP 应用包（.zip）") from e
 
     if len(packages) != 1:
-        raise ValueError("ZIP 必须包含且仅包含一个顶层插件入口 <插件名>/__init__.py")
+        raise ValueError("ZIP 必须包含且仅包含一个顶层应用入口 <应用名>/__init__.py")
     package = packages.pop()
-    if not is_valid_plugin_name(package):
-        raise ValueError("ZIP 内的插件目录名无效")
-    if expected_plugin is not None and package != expected_plugin:
-        raise ValueError("ZIP 内的插件目录名 {} 必须与服务的插件名 {} 一致".format(
-            package, expected_plugin))
+    if not is_valid_app_name(package):
+        raise ValueError("ZIP 内的应用目录名无效")
+    if expected_app is not None and package != expected_app:
+        raise ValueError("ZIP 内的应用目录名 {} 必须与服务的应用名 {} 一致".format(
+            package, expected_app))
     return "{}.zip".format(package)
 
 
-def _get_plugin_class(stem, class_name="Manager"):
+def _get_app_class(stem, class_name="Manager"):
     """重新导入刚安装的 <stem>/ 包，返回其中的 Manager 类。"""
     importlib.invalidate_caches()
-    mod_name = "{}.{}".format(PLUGIN_PKG, stem)
+    mod_name = service_module_name(stem)
     for name in list(sys.modules):
         if name == mod_name or name.startswith(mod_name + "."):
             sys.modules.pop(name, None)
     return get_similar_cls(mod_name, class_name, 1)
 
 
-def quarantine_plugin_package(plugin):
+def quarantine_app_package(app):
     """把与单文件模块冲突的同名包目录移到备份区，保留现场便于排查。"""
-    src = os.path.join(PLUGIN_DIR, plugin)
+    src = os.path.join(APP_DIR, app)
     if not os.path.isdir(src):
         return None
     base = os.path.join(
-        os.environ.get("XSPAWNER_DATA_DIR", "/data"), "plugin-conflicts")
+        os.environ.get("XSPAWNER_DATA_DIR", "/data"), "app-conflicts")
     os.makedirs(base, exist_ok=True)
-    root = tempfile.mkdtemp(prefix="{}-package-".format(plugin), dir=base)
-    dst = os.path.join(root, plugin)
+    root = tempfile.mkdtemp(prefix="{}-package-".format(app), dir=base)
+    dst = os.path.join(root, app)
     shutil.move(src, dst)
     return dst
 

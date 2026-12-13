@@ -11,17 +11,25 @@ import sys
 import subprocess
 import json
 import re
+import sqlite3
 import time
 import shlex
 import urllib3
+from collections import deque
+from contextlib import closing
+from pathlib import Path
 from typing import Optional, Dict, List, Any
 
 import requests
 import tornado.gen
 import tornado.process
 
-from xspawner.constants import CLUSTER, Config, LOCAL_DB, LOCAL_DB_URL, LOG_FILE, local_service_config
+from xspawner.constants import (
+    CHILDREN_AGG, CLUSTER, Config, LOCAL_DB, LOCAL_DB_URL, LOG_FILE, local_service_config,
+)
 from xspawner.log import Log
+from xspawner.store import is_config_data, value_to_config
+from xspawner.validation import is_valid_app_name, is_valid_port, is_valid_service_id
 
 
 ##############################################################################
@@ -316,7 +324,7 @@ def get_exec_cmd(config: Config) -> str:
     cmd_parts = [
         sys.executable, "-u", "-m", "xspawner",
         "--id", shlex.quote(config.id),
-        "--plugin", shlex.quote(config.plugin),
+        "--app", shlex.quote(config.app),
         "--host", shlex.quote(config.host),
         "--port", str(config.port)
     ]
@@ -410,6 +418,59 @@ def _write_service_units(config: Config, parent_addr: str) -> None:
         service_file.write(generate_service_file(config, parent_addr))
     with open(f"{SERVICE_DIR}/{name}.socket", "w") as socket_file:
         socket_file.write(generate_socket_file(config))
+
+
+def restore_service_units(root_id: str, root_port: int, root_addr: str) -> int:
+    """Rebuild the registered service tree before systemd starts."""
+    db_path = Path(LOCAL_DB)
+    if not db_path.is_file():
+        return 0
+    if not is_valid_service_id(root_id):
+        raise ValueError(f"Invalid root service ID: {root_id!r}")
+
+    pending = deque([root_id])
+    seen = {root_id}
+    ports = {root_port}
+    with closing(sqlite3.connect(db_path.as_uri() + "?mode=ro", uri=True)) as db:
+        db.execute("BEGIN")
+        tables = {name for (name,) in db.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table'"
+        )}
+        while pending:
+            parent_id = pending.popleft()
+            table = f"t_{parent_id}"
+            if table not in tables:
+                continue
+            rows = db.execute(
+                f'SELECT value FROM "{table}" WHERE agg = ? ORDER BY id', (CHILDREN_AGG,)
+            )
+            for (raw_value,) in rows:
+                try:
+                    value = json.loads(raw_value)
+                except (TypeError, ValueError):
+                    continue
+                if not is_config_data(value) or value["parent"] != parent_id:
+                    continue
+                config = value_to_config(value)
+                if (not is_valid_service_id(config.id) or config.id in seen
+                        or not is_valid_app_name(config.app)
+                        or not is_valid_port(config.port) or int(config.port) in ports):
+                    logger.warning("Skipping invalid or conflicting child registration: %r", config.id)
+                    continue
+
+                config = local_service_config(config._replace(port=int(config.port)))
+                _write_service_units(config, root_addr)
+                for suffix, target in (("service", "multi-user.target"), ("socket", "sockets.target")):
+                    unit = Path(SERVICE_DIR) / f"{unit_name(config.id)}.{suffix}"
+                    wants = unit.parent / f"{target}.wants"
+                    wants.mkdir(exist_ok=True)
+                    link = wants / unit.name
+                    if not link.is_symlink():
+                        link.symlink_to(unit)
+                seen.add(config.id)
+                ports.add(config.port)
+                pending.append(config.id)
+    return len(seen) - 1
 
 
 def _unit_belongs_to(service_path: str, config: Config) -> bool:

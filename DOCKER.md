@@ -12,11 +12,11 @@
 ```
 
 - **一个集群 = 一个容器**。根 administrator 和它管理的所有服务都在同一个容器内，由容器里的 systemd 管理。根 administrator 对子服务采取“静态停止绑定 + 运行时启动编排”的管理方式。
-- **默认根服务类**是 `Administrator`，由 `administrator` 插件提供，默认实例 ID 为 `admin`。根 Administrator 在同一端口提供管理页面和 `/proxy/<id>/`，并在配置证书时终止 TLS。[HTTP 路由参考](xspawner/docs/PATH.md)
+- **默认根服务类**是内置的 `Administrator`，默认实例 ID 为 `admin`。根 Administrator 在同一端口提供管理页面和 `/proxy/<id>/`，并在配置证书时终止 TLS。[HTTP 路由参考](xspawner/docs/PATH.md)
 - **同一镜像可供多个集群使用**。域名、集群名、根服务名和端口在 `docker run` 时通过环境变量传入。
 - 全部用 `docker build` / `docker run` 完成，不使用 Docker Compose。
 - 基础系统默认是 **Ubuntu 20.04 / Python 3.8**，也可构建 **Ubuntu 24.04 / Python 3.12** 镜像。
-- 集群之间通过独立的容器名、数据卷和插件卷隔离。
+- 集群之间通过独立的容器名、数据卷和应用卷隔离。
 
 镜像包含所选的 Ubuntu、对应的系统 Python、systemd、sqlite3 和 curl。
 
@@ -32,8 +32,8 @@
 | **`deploy/pull.sh`** | 从镜像仓库拉取镜像，默认重命名为 `xspawner:latest`，支持按摘要拉取 |
 | `deploy/lib-image.sh` | `push.sh` / `pull.sh` 共用的镜像引用解析、校验和 `docker login` 函数 |
 | **`deploy/cluster.sh`** | 部署一个集群：准备卷和运行参数，启动容器 |
-| `deploy/backup.sh` | 在线备份集群 SQLite 数据库和插件目录，并复制到宿主机 |
-| `deploy/remove.sh` | 删除集群容器；`--purge` 同时删除数据卷、插件卷及可选的证书卷 |
+| `deploy/backup.sh` | 在线备份集群 SQLite 数据库和应用目录，并复制到宿主机 |
+| `deploy/remove.sh` | 删除集群容器；`--purge` 同时删除数据卷、应用卷及可选的证书卷 |
 
 从宿主机使用 `deploy/*.sh` 和 `docker` 命令管理集群。容器内由 systemd 通过 `python -m xspawner` 启动服务进程，`xspawner/service.py` 提供生成单元和管理服务的内部函数。
 
@@ -73,14 +73,14 @@ docker run -d --name xspawner-default-admin \
     --tmpfs /run --tmpfs /run/lock --tmpfs /tmp \
     -e XSPAWNER_CLUSTER=default \
     -e XSPAWNER_ID=admin \
-    -e XSPAWNER_PLUGIN=administrator \
+    -e XSPAWNER_APP=administrator \
     -e XSPAWNER_HOST=192.168.1.10 \
     -e XSPAWNER_PORT=8000 \
     -e XSPAWNER_ACCESS=0.0.0.0 \
     -e XSPAWNER_LOG=true \
     -e XSPAWNER_SEVERITY=info \
     -e XSPAWNER_DATA_DIR=/data \
-    -v xspawner-default-plugins:/opt/xspawner/xspawner/plugins \
+    -v xspawner-default-apps:/opt/xspawner/user-apps \
     -v xspawner-default-data:/data \
     xspawner:latest
 ```
@@ -311,7 +311,7 @@ sudo systemctl restart docker
 | 镜像 | `xspawner:latest`（共享） |
 | 容器 | `xspawner-<cluster>-admin` |
 | 数据卷 | `xspawner-<cluster>-data` |
-| 插件卷 | `xspawner-<cluster>-plugins` |
+| 应用卷 | `xspawner-<cluster>-apps` |
 | systemd 单元 | `<cluster>-<id>.service` 和 `<cluster>-<id>.socket` |
 
 同一宿主机上的集群名须唯一，由小写英文字母、数字和下划线组成。不同集群可以重复使用逻辑服务 ID，根服务和子服务的监听端口须避免冲突。
@@ -347,7 +347,7 @@ XSPAWNER_KEYFILE=/srv/xspawner/tls/privkey.pem \
 |---|---|---|
 | `XSPAWNER_CLUSTER` | `default` | 集群标识，匹配 `[a-z0-9_]+`，用于容器、卷、数据库和日志命名。使用 `cluster.sh` 时由第一个位置参数指定 |
 | `XSPAWNER_ID` | `admin` | 根 administrator 实例标识 |
-| `XSPAWNER_PLUGIN` | `administrator` | 根实例插件，默认由 `Administrator` 类提供管理和代理。使用 `cluster.sh` 时传入 `administrator` |
+| `XSPAWNER_APP` | `administrator` | 根服务类型，`administrator` 选择核心 `Administrator`。使用 `cluster.sh` 时传入 `administrator` |
 | `XSPAWNER_HOST` | `127.0.0.1` | 对外域名或 IP |
 | `XSPAWNER_PORT` | `8000` | 根 administrator 监听端口 |
 | `XSPAWNER_ACCESS` | `0.0.0.0` | 服务监听地址 |
@@ -355,6 +355,7 @@ XSPAWNER_KEYFILE=/srv/xspawner/tls/privkey.pem \
 | `XSPAWNER_LOG` | `false` | 是否启用日志。`cluster.sh` 默认传入 `true` |
 | `XSPAWNER_SEVERITY` | `info` | 日志级别 |
 | `XSPAWNER_DATA_DIR` | `/data` | 数据库、日志、备份所在目录 |
+| `XSPAWNER_APP_DIR` | `/opt/xspawner/user-apps` | 用户应用目录 |
 | `XSPAWNER_LIBS` | 空 | 启动时额外安装的 pip 包，逗号分隔 |
 | `XSPAWNER_ADDITIONAL` | 空 | 原样传给根 administrator 的附加字符串 |
 | `XSPAWNER_PARENT` | 空 | 直接用 `docker run` 启动时可指定上级实例 ID |
@@ -391,25 +392,27 @@ XSPAWNER_KEYFILE=/srv/xspawner/tls/privkey.pem \
 | 卷 | 容器内路径 | 内容 |
 |---|---|---|
 | `xspawner-<cluster>-data` | `/data` | SQLite 数据库、日志、备份 |
-| `xspawner-<cluster>-plugins` | `/opt/xspawner/xspawner/plugins` | 上传/安装的插件 |
+| `xspawner-<cluster>-apps` | `/opt/xspawner/user-apps` | 上传或安装的用户应用 |
 | `xspawner-<cluster>-certs`（手动挂载时可选） | `/opt/xspawner/certs` | 自有证书 |
 
 SQLite 数据库和日志分别位于 `/data/<cluster>.db` 和 `/data/<cluster>.log`。例如，`default` 集群使用 `/data/default.db` 和 `/data/default.log`。
 
 同一集群的服务实例共享数据库文件，各自使用 `t_<服务 ID>` 状态表。子服务配置以 UUID 为主键保存在 `Children` 分组。启动接口和 `/proxy/<child-id>/` 路由使用配置里的逻辑服务 ID。字段和接口见 [Store 技术文档](xspawner/docs/TD.md#store)。
 
-命名卷第一次挂载时会由镜像内容初始化插件目录。如果改成 bind mount，需要先把镜像里的 `xspawner/plugins` 复制到宿主机目录。镜像升级后，已存在的插件卷不会自动覆盖内置插件；需要更新内置插件时应备份后重建插件卷。
+内置 `Administrator` 由核心模块 `xspawner.administrator` 提供，随镜像更新。用户应用从外部应用目录加载，文件保存在应用卷中。新版 `cluster.sh` 根据所选镜像确定挂载路径。有同集群的旧应用卷且尚未创建新卷时，脚本沿用原来的 `xspawner-<cluster>-plugins` 卷。手动运行新版镜像时，请把应用卷或 bind mount 目录挂到 `/opt/xspawner/user-apps`。
 
-在线备份 SQLite 和插件目录（推荐，运行中也可用）：
+容器启动时从 SQLite 读取各层子服务的登记，重建并启用 systemd service 和 socket 单元。重建容器时，沿用原集群名、根服务 ID、数据卷和应用卷，含 `app` 字段的登记会自动恢复。旧格式登记不迁移，也不参与恢复，需要重新登记子服务。
+
+在线备份 SQLite 和应用目录（推荐，运行中也可用）：
 
 ```bash
 ./deploy/backup.sh default
 ./deploy/backup.sh default ./backups
 ```
 
-`deploy/backup.sh` 在容器内用 `sqlite3` 的 `.backup` 做一致性备份，并打包插件目录，再把两个文件复制到宿主机的 `backups/` 目录。备份文件同时保留在数据卷的 `/data/backups/` 中。
+`deploy/backup.sh` 在容器内用 `sqlite3` 的 `.backup` 做一致性备份，并打包用户应用，再把两个文件复制到宿主机的 `backups/` 目录。备份文件同时保留在数据卷的 `/data/backups/` 中。
 
-冷备整个数据卷前请先停止集群容器，完成后再启动。插件卷需另行打包。
+冷备整个数据卷前请先停止集群容器，完成后再启动。应用卷需另行打包。
 
 ```bash
 docker run --rm \
@@ -446,10 +449,10 @@ docker restart xspawner-default-admin
 # 查看镜像摘要（推送/拉取时都会打印，也可事后查询）
 docker image inspect --format '{{json .RepoDigests}}' registry.example.com/my-ns/xspawner:1.2.3
 
-# 删除集群（默认保留数据卷和插件卷）
+# 删除集群（默认保留数据卷和应用卷）
 ./deploy/remove.sh default
 
-# 删除集群并清除数据卷/插件卷（不可恢复，先备份）
+# 删除集群并清除数据卷/应用卷（不可恢复，先备份）
 ./deploy/remove.sh default --purge
 
 # 只停容器、保留卷
@@ -461,7 +464,7 @@ docker stop xspawner-default-admin
 每个服务的监听端口由 systemd 的 `<cluster>-<id>.socket` 持有，服务进程通过 `LISTEN_FDS` 继承。运行 `systemctl restart <cluster>-<id>.service` 或调用 Administrator 的 `/upgrade_child` 时，新连接由 socket 缓冲，等待新进程接管。
 
 ```bash
-# 1) 先更新插件文件（/upload_plugin，或直接替换插件目录里的文件）
+# 1) 先更新应用文件（/upload_app，或直接替换应用目录里的文件）
 # 2) 触发热升级
 curl -sS -X POST -H 'Content-Type: application/json' \
     -d '{"id":"hello"}' http://192.168.1.10:8000/upgrade_child
@@ -476,7 +479,7 @@ curl -sS -X POST -H 'Content-Type: application/json' \
 ## 10. 安全与限制
 
 - **管理入口**：管理页面和 API 没有内置身份认证，`/debug` 支持执行 Python。只允许可信设备访问根服务端口。
-- **systemd 需要特权**：容器以 `--privileged --cgroupns=host` 运行，systemd 才能作为 PID 1 管理 unit，等价于宿主机 root。只运行可信插件和代码。
+- **systemd 需要特权**：容器以 `--privileged --cgroupns=host` 运行，systemd 才能作为 PID 1 管理 unit，等价于宿主机 root。只运行可信应用和代码。
 - **不再挂载 Docker socket**：集群内的 administrator 子服务也是同一个容器里的 systemd 服务，不再需要 Docker CLI 或 `/var/run/docker.sock`。
 - **仓库凭据**：`push.sh` / `pull.sh` 只从环境变量或密码文件读取凭据，不写命令行；`docker login` 会把凭据以 base64 存进 `~/.docker/config.json`，共用机器上建议配置 credential helper，或用完执行 `docker logout <registry>`。
 - **host 网络**：所有集群共享宿主机网络，root 端口和普通服务端口都必须人工规划，不能冲突。

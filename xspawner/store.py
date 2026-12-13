@@ -80,8 +80,8 @@ def parse_connection_str(conn_str: str) -> dict:
     return {"category": "sqlite", "file": path}
 
 
-async def open_database(conn: str, plugin_module: Optional[str] = None):
-    """初始化连接，并为存储模块及可选的插件模块注册模型和建表。"""
+async def open_database(conn: str, app_module: Optional[str] = None):
+    """初始化连接，并为存储模块及可选的应用模块注册模型和建表。"""
     path, query = _parse_sqlite_url(conn)
     db_url = make_connection_str({"category": "sqlite", "file": path})
     if query:
@@ -94,7 +94,7 @@ async def open_database(conn: str, plugin_module: Optional[str] = None):
     await Tortoise.init(
         db_url=db_url,
         modules={
-            'models': [__name__, plugin_module] if plugin_module else [__name__]
+            'models': [__name__, app_module] if app_module else [__name__]
         },
         **options,
     )
@@ -522,7 +522,7 @@ class Store(models.Model, metaclass=IdentifiedModel):
 
 
 def set_store_table(service_id: str) -> str:
-    """把状态模型的表名设为 t_<service_id>（插件实例的名字）。
+    """把状态模型的表名设为 t_<service_id>（应用实例的名字）。
 
     每个服务进程启动时调用一次，必须在 Tortoise.init/generate_schemas 之前，
     这样同一个 <cluster>.db 里每个服务实例各有自己的一张状态表。
@@ -535,7 +535,7 @@ def set_store_table(service_id: str) -> str:
 
 
 _CONFIG_DEFAULTS = {
-    "plugin": "",
+    "app": "",
     "host": "",
     "port": 0,
     "access": "",
@@ -552,7 +552,7 @@ _CONFIG_FIELDS = tuple(Config._fields)
 
 
 def is_config_data(value) -> bool:
-    """判断 value 是否为服务配置数据（按字段形状识别，不依赖保留键）。"""
+    """判断 value 是否具有 Config 的全部字段。"""
     return isinstance(value, dict) and all(name in value for name in _CONFIG_FIELDS)
 
 
@@ -575,7 +575,7 @@ def value_to_config(value) -> Config:
         raise TypeError(f"Expected config data, got {type(value)}")
     kwargs = {}
     for name in Config._fields:
-        v = value.get(name)
+        v = value[name]
         if v is None:
             v = _CONFIG_DEFAULTS.get(name, "")
         kwargs[name] = v

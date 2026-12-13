@@ -62,7 +62,9 @@ docker run --rm --network none --entrypoint /opt/venv/bin/python xspawner:latest
 
 ## 3. 启动 administrator 集群
 
-使用本地镜像 `xspawner:latest` 启动 `default` 集群。镜像默认启动 `administrator` 插件的 `Administrator` 类作为根服务。管理入口为 `http://127.0.0.1:8000/`，根服务已登记的子服务通过同一端口的 `/proxy/<id>/` 访问。[HTTP 路由参考](xspawner/docs/PATH.md)
+使用本地镜像 `xspawner:latest` 启动 `default` 集群。镜像默认由内置 `Administrator` 担任根服务。管理入口为 `http://127.0.0.1:8000/`，根服务已登记的子服务通过同一端口的 `/proxy/<id>/` 访问。[HTTP 路由参考](xspawner/docs/PATH.md)
+
+下方命令适用于使用 `/opt/xspawner/user-apps` 的新版镜像。更新现有集群时可用 `deploy/cluster.sh` 自动选择挂载路径并沿用已有应用卷。[Docker 持久化说明](DOCKER.md#8-持久化与备份)
 
 ```bash
 CLUSTER=default
@@ -77,11 +79,11 @@ docker run -d --name "$CONTAINER" \
     -e "XSPAWNER_CLUSTER=$CLUSTER" -e "XSPAWNER_PORT=$PORT" \
     -e XSPAWNER_HOST=127.0.0.1 -e XSPAWNER_ACCESS=127.0.0.1 -e XSPAWNER_LOG=true \
     -v "xspawner-${CLUSTER}-data:/data" \
-    -v "xspawner-${CLUSTER}-plugins:/opt/xspawner/xspawner/plugins" \
+    -v "xspawner-${CLUSTER}-apps:/opt/xspawner/user-apps" \
     xspawner:latest
 ```
 
-数据保存在 `xspawner-<集群名>-data` 卷，插件保存在 `xspawner-<集群名>-plugins` 卷。
+数据保存在 `xspawner-<集群名>-data` 卷，应用保存在 `xspawner-<集群名>-apps` 卷。
 
 ## 4. 验证和访问
 

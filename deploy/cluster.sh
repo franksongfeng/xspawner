@@ -52,7 +52,7 @@ validate_cluster_name "$CLUSTER"
 IMAGE="${XSPAWNER_IMAGE:-xspawner:latest}"
 NAME="xspawner-${CLUSTER}-admin"
 DATA_VOLUME="xspawner-${CLUSTER}-data"
-PLUGIN_VOLUME="xspawner-${CLUSTER}-plugins"
+APP_VOLUME="xspawner-${CLUSTER}-apps"
 ACCESS="${XSPAWNER_ACCESS:-0.0.0.0}"
 ROOT_ID="${XSPAWNER_ID:-admin}"
 if ! [[ "${ROOT_ID}" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$ ]]; then
@@ -111,8 +111,15 @@ if [ "${PULL_MODE}" = "always" ] || ! docker image inspect "${IMAGE}" >/dev/null
 fi
 
 # ── 2. 持久化卷 ───────────────────────────────────────────────────────────
+APP_PATH=$(docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "${IMAGE}" \
+    | sed -n -e 's/^XSPAWNER_APP_DIR=//p' -e 's/^XSPAWNER_PLUGIN_DIR=//p')
+APP_PATH="${APP_PATH:-/opt/xspawner/xspawner/plugins}"
+if ! docker volume inspect "${APP_VOLUME}" >/dev/null 2>&1 \
+        && docker volume inspect "xspawner-${CLUSTER}-plugins" >/dev/null 2>&1; then
+    APP_VOLUME="xspawner-${CLUSTER}-plugins"
+fi
 docker volume create "${DATA_VOLUME}" >/dev/null
-docker volume create "${PLUGIN_VOLUME}" >/dev/null
+docker volume create "${APP_VOLUME}" >/dev/null
 
 # ── 3. 启动/重建集群容器 ──────────────────────────────────────────────────
 if docker inspect "${NAME}" >/dev/null 2>&1; then
@@ -123,7 +130,7 @@ fi
 env_args=(
     --env "XSPAWNER_CLUSTER=${CLUSTER}"
     --env "XSPAWNER_ID=${ROOT_ID}"
-    --env "XSPAWNER_PLUGIN=administrator"
+    --env "XSPAWNER_APP=administrator"
     --env "XSPAWNER_HOST=${HOST}"
     --env "XSPAWNER_PORT=${ROOT_PORT}"
     --env "XSPAWNER_ACCESS=${ACCESS}"
@@ -167,7 +174,7 @@ docker run -d \
     --restart unless-stopped \
     "${env_args[@]}" \
     "${tls_args[@]}" \
-    --volume "${PLUGIN_VOLUME}:/opt/xspawner/xspawner/plugins" \
+    --volume "${APP_VOLUME}:${APP_PATH}" \
     --volume "${DATA_VOLUME}:/data" \
     "${IMAGE}" >/dev/null
 

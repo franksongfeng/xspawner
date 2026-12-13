@@ -2,12 +2,12 @@
 # -*- coding: utf-8 -*-
 # Copyright © 2025 Song Feng.
 
-"""插件静态文件路由（/static/(.*) -> plugins/<plugin>/static/(.*)）的测试。
+"""应用静态文件路由（/static/(.*) -> apps/<app>/static/(.*)）的测试。
 
 运行：
     python -m unittest discover -s xspawner/tests -t . -v
 
-测试直接用与 ``Worker.__init__`` 相同的 root（``RES_DIR_TEMP.format(plugin)``
+测试直接用与 ``Worker.__init__`` 相同的 root（``RES_DIR_TEMP.format(app)``
 的绝对路径）挂载 ``ResourceHandler``，不启动数据库/systemd。
 若本机缺少运行时依赖导致 xspawner.xspawner 无法导入，用例自动跳过。
 """
@@ -21,7 +21,7 @@ from tornado.simple_httpclient import SimpleAsyncHTTPClient
 from tornado.testing import AsyncTestCase, gen_test
 from tornado.web import Application
 
-from xspawner.constants import RES_DIR_TEMP
+from xspawner.constants import APP_DIR, RES_DIR_TEMP
 
 try:
     from xspawner import xspawner as xs
@@ -51,8 +51,7 @@ class StaticRouteTests(AsyncTestCase):
             self.skipTest(SKIP_REASON)
 
         self.tmp = tempfile.mkdtemp(prefix="xs-static-")
-        # 服务目录：<tmp>/xspawner/plugins/demoplugin
-        self.service_dir = os.path.join(self.tmp, "xspawner", "plugins", "demoplugin")
+        self.service_dir = os.path.join(self.tmp, "apps", "demoapp")
         self.static_dir = os.path.join(self.service_dir, "static")
         os.makedirs(self.static_dir)
 
@@ -62,7 +61,7 @@ class StaticRouteTests(AsyncTestCase):
         # 服务目录根下的文件不在 static 子目录内，不应该被暴露
         _write(os.path.join(self.service_dir, "logo.png"), b"PNG")
 
-        # 与 Worker.__init__ 一致：root = 插件 static 子目录的绝对路径
+        # 与 Worker.__init__ 一致：root = 应用 static 子目录的绝对路径
         root = self.static_dir
         self.app = Application([(r"/static/(.*)", xs.ResourceHandler, {"path": root})])
         self.server = self.app.listen(0, address="127.0.0.1")
@@ -102,7 +101,7 @@ class StaticRouteTests(AsyncTestCase):
 
     @gen_test
     async def test_service_dir_file_not_exposed(self):
-        # 只暴露 <plugin>/static/，服务目录根下的文件不可见
+        # 只暴露 <app>/static/，服务目录根下的文件不可见
         resp = await self.fetch("/static/logo.png")
         self.assertEqual(resp.code, 404)
 
@@ -120,10 +119,9 @@ class StaticRouteTests(AsyncTestCase):
 
 
 class StaticRootTests(unittest.TestCase):
-    def test_res_dir_is_plugin_static(self):
-        path = os.path.abspath(RES_DIR_TEMP.format("demoplugin"))
-        self.assertTrue(
-            path.endswith(os.path.join("plugins", "demoplugin", "static")), path)
+    def test_res_dir_is_app_static(self):
+        path = os.path.abspath(RES_DIR_TEMP.format("demoapp"))
+        self.assertEqual(path, os.path.join(os.path.abspath(APP_DIR), "demoapp", "static"))
 
 
 if __name__ == "__main__":

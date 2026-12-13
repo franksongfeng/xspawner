@@ -29,6 +29,21 @@ import pkgutil
 import inspect
 import hashlib
 from collections import deque
+from importlib.machinery import ModuleSpec
+from importlib.util import module_from_spec
+
+from xspawner.constants import ADMINISTRATOR, APP_DIR, APP_PKG, SOFTWARE_ID
+
+
+def service_module_name(app: str) -> str:
+    """Resolve an app in the core package or in the external app directory."""
+    if app == ADMINISTRATOR:
+        return f"{SOFTWARE_ID}.{ADMINISTRATOR}"
+    if APP_PKG not in sys.modules:
+        spec = ModuleSpec(APP_PKG, loader=None, is_package=True)
+        spec.submodule_search_locations = [os.path.abspath(APP_DIR)]
+        sys.modules.setdefault(APP_PKG, module_from_spec(spec))
+    return f"{APP_PKG}.{app}"
 
 
 # better than getCurTimeStr
@@ -514,12 +529,12 @@ def get_similar_cls(mod, base_cls_name, kind=2):
     参数
     ----
     mod : str | module
-        模块名（如 'xspawner.plugins.administrator'）或已导入的模块对象。
+        模块名（如 'xspawner.administrator'）或已导入的模块对象。
     base_cls_name : str
         目标类名（kind=0）、基类名（kind=1），或两者（kind=2）。
     kind : int
         0 - 类名 == base_cls_name
-        1 - 类是 base_cls_name 的派生类（不含自身）  ← 找插件类用这个
+        1 - 类是 base_cls_name 的派生类（不含自身）  ← 找应用类用这个
         2 - 二者之一（默认）
 
     返回

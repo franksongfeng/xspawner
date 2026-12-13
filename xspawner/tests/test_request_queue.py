@@ -25,7 +25,7 @@ class RequestQueueTests(AsyncTestCase):
         return result, notified
 
     @gen_test
-    async def test_cancelled_plugin_does_not_stop_next_request(self):
+    async def test_cancelled_app_does_not_stop_next_request(self):
         async def cancelled(server, headers, data):
             raise CancelledError()
 
@@ -48,7 +48,7 @@ class RequestQueueTests(AsyncTestCase):
                     await worker
 
     @gen_test
-    async def test_cancelling_busy_consumer_cancels_plugin(self):
+    async def test_cancelling_busy_consumer_cancels_app(self):
         started = Event()
         stopped = Event()
 

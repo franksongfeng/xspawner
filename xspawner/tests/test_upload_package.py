@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 # Copyright © 2025 Song Feng.
 
-"""上传插件统一转换为同名包目录的测试。"""
+"""上传应用统一转换为同名包目录的测试。"""
 
 import io
 import os
@@ -17,7 +17,7 @@ import xspawner.xspawner as xs
 import xspawner.validation as validation
 from tornado.testing import AsyncTestCase, gen_test
 
-from xspawner.plugins.administrator import administrator as admin
+from xspawner import administrator as admin
 
 
 class _NullLogger:
@@ -28,7 +28,7 @@ class _NullLogger:
 def _administrator():
     srv = object.__new__(admin.Administrator)
     srv._logger = _NullLogger()
-    srv._config = xs.Config(id="admin", plugin="administrator", host="localhost",
+    srv._config = xs.Config(id="admin", app="administrator", host="localhost",
                             port=8000, access="127.0.0.1", parent="", log=True,
                             severity="info", ssl=False, certfile="", keyfile="", additional="")
     return srv
@@ -47,8 +47,8 @@ class UploadPackageTests(AsyncTestCase):
         self.tmp = tempfile.mkdtemp(prefix="xspawner-upload-test-")
         self.addCleanup(shutil.rmtree, self.tmp, True)
         patches = [
-            mock.patch.object(xs, "PLUGIN_DIR", self.tmp),
-            mock.patch.object(validation, "PLUGIN_DIR", self.tmp),
+            mock.patch.object(xs, "APP_DIR", self.tmp),
+            mock.patch.object(validation, "APP_DIR", self.tmp),
         ]
         for patch in patches:
             patch.start()
@@ -70,7 +70,7 @@ class UploadPackageTests(AsyncTestCase):
         with open(os.path.join(nested, "keep.txt"), "wb") as f:
             f.write(b"stale")
 
-        ok = await self.srv._upload_plugin(
+        ok = await self.srv._upload_app(
             None, b"class Demo: pass\n", "demo.py", {})
 
         self.assertTrue(ok)
@@ -93,7 +93,7 @@ class UploadPackageTests(AsyncTestCase):
             z.writestr("demo/__init__.py", "class Demo: pass\n")
             z.writestr("demo/helper.py", "VALUE = 1\n")
 
-        ok = await self.srv._upload_plugin(
+        ok = await self.srv._upload_app(
             None, buf.getvalue(), "demo.zip", {})
 
         self.assertTrue(ok)
@@ -110,7 +110,7 @@ class UploadPackageTests(AsyncTestCase):
         with open(old, "wb") as f:
             f.write(b"old")
 
-        ok = await self.srv._upload_plugin(
+        ok = await self.srv._upload_app(
             None, buf.getvalue(), "demo.zip", {})
 
         self.assertFalse(ok)
@@ -125,7 +125,7 @@ class UploadPackageTests(AsyncTestCase):
             z.writestr("demo/impl.py",
                        "class Demo(Manager):\n    pass\n")
 
-        ok = await self.srv._upload_plugin(
+        ok = await self.srv._upload_app(
             None, buf.getvalue(), "demo.zip", {})
 
         self.assertTrue(ok)
@@ -134,7 +134,7 @@ class UploadPackageTests(AsyncTestCase):
         self.assertIn("from .impl import Demo", init)
 
     @gen_test
-    async def test_create_installs_metadata_before_importing_plugin(self):
+    async def test_create_installs_metadata_before_importing_app(self):
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w") as z:
             z.writestr("demo/__init__.py",
@@ -148,8 +148,8 @@ class UploadPackageTests(AsyncTestCase):
                 pip.assert_called_once()
                 return type("Demo", (), {})
 
-            with mock.patch.object(xs, "_plugin_class_available", side_effect=find_class):
-                ok = await self.srv._install_plugin(
+            with mock.patch.object(xs, "_app_class_available", side_effect=find_class):
+                ok = await self.srv._install_app(
                     buf.getvalue(), "demo.zip", {}, validate=True, install_dependencies=True)
 
         self.assertTrue(ok)
@@ -172,22 +172,22 @@ class UploadPackageTests(AsyncTestCase):
             "id": "child", "port": 8001, "severity": "info",
             "source": {"filename": "发布包 (1).ZIP", "content": _zip_demo("class Demo: pass\n")},
         }
-        demo_class = type("Demo", (), {"__module__": "xspawner.plugins.demo"})
+        demo_class = type("Demo", (), {"__module__": "xspawner_apps.demo"})
         with mock.patch.multiple(admin, set_env=mock.DEFAULT, put_html=mock.DEFAULT,
                                  put_error=mock.DEFAULT, put_success=mock.DEFAULT,
                                  input=mock.DEFAULT, select=mock.DEFAULT, textarea=mock.DEFAULT,
                                  file_upload=mock.DEFAULT, input_group=mock.AsyncMock(return_value=form)) as ui, \
                 mock.patch.object(admin, "is_port_used", return_value=False), \
-                mock.patch.object(admin, "_get_plugin_class", return_value=demo_class) as load_class, \
+                mock.patch.object(admin, "_get_app_class", return_value=demo_class) as load_class, \
                 mock.patch.object(admin.Tortoise, "init_models"), \
-                mock.patch.object(xs, "_plugin_class_available", return_value=demo_class), \
+                mock.patch.object(xs, "_app_class_available", return_value=demo_class), \
                 mock.patch.dict(os.environ):
             await xs.UiHandler.path_map["/start"](srv)
 
         srv.getChildConfig.assert_awaited_once_with("child")
         load_class.assert_called_once_with("demo")
         child = srv._start_child.await_args.args[1]
-        self.assertEqual(child["plugin"], "demo")
+        self.assertEqual(child["app"], "demo")
         self.assertEqual(
             (child["host"], child["access"], child["ssl"], child["certfile"], child["keyfile"]),
             ("127.0.0.1", "127.0.0.1", False, "", ""),
@@ -199,7 +199,7 @@ class UploadPackageTests(AsyncTestCase):
 
     async def run_upgrade_page(self, pip_error=None, zip_filename=None):
         srv = _administrator()
-        child = srv._config._replace(id="child", parent="admin", plugin="demo", port=8001)
+        child = srv._config._replace(id="child", parent="admin", app="demo", port=8001)
         srv.getValues = mock.AsyncMock(return_value={"child-row": child._asdict()})
         srv.postJson = mock.AsyncMock(return_value={"class": "Demo"})
         srv._upgrade_child = mock.AsyncMock(return_value={"pid": 123})
@@ -212,7 +212,7 @@ class UploadPackageTests(AsyncTestCase):
                                  put_success=mock.DEFAULT, select=mock.DEFAULT,
                                  file_upload=mock.DEFAULT, input_group=mock.AsyncMock(return_value=form)) as ui, \
                 mock.patch.object(xs.subprocess, "run", side_effect=pip_error) as pip, \
-                mock.patch.object(xs, "_plugin_class_available", return_value=type("Demo", (), {})):
+                mock.patch.object(xs, "_app_class_available", return_value=type("Demo", (), {})):
             await xs.UiHandler.path_map["/upgrade"](srv)
         self.assertEqual(pip.call_args.args[0], [
             xs.sys.executable, "-m", "pip", "install", "--no-input", "--", "pysmb"])
@@ -236,11 +236,11 @@ class UploadPackageTests(AsyncTestCase):
         content = _zip_demo("class Demo: pass\n")
         for filename in ("发布包", "发布包.txt", "发布包.py"):
             with self.subTest(filename=filename), self.assertRaisesRegex(ValueError, r"\.zip"):
-                admin._get_plugin_upload_target({"filename": filename, "content": content})
+                admin._get_app_upload_target({"filename": filename, "content": content})
 
     def test_zip_extension_requires_zip_content(self):
         with self.assertRaisesRegex(ValueError, "有效的 ZIP"):
-            admin._get_plugin_upload_target({"filename": "发布包.zip", "content": b"class Demo: pass\n"})
+            admin._get_app_upload_target({"filename": "发布包.zip", "content": b"class Demo: pass\n"})
 
     @gen_test
     async def test_upgrade_page_keeps_service_running_on_dependency_failure(self):
@@ -257,32 +257,32 @@ class UploadPackageTests(AsyncTestCase):
             self.assertEqual(source.read(), b"# original")
 
     @gen_test
-    async def test_pip_failure_preserves_existing_plugin(self):
+    async def test_pip_failure_preserves_existing_app(self):
         pkg = os.path.join(self.tmp, "demo")
         os.makedirs(pkg)
         init = os.path.join(pkg, "__init__.py")
         with open(init, "wb") as source:
-            source.write(b"# old plugin\n")
+            source.write(b"# old app\n")
 
         uploaded = b'# /// script\n# dependencies = ["does-not-exist"]\n# ///\n'
         failure = subprocess.CalledProcessError(1, ["pip"], stderr="No matching distribution")
         with mock.patch.object(xs.subprocess, "run", side_effect=failure), \
-                mock.patch.object(xs, "_plugin_class_available") as find_class:
-            with self.assertRaisesRegex(xs.PluginDependencyError, "No matching distribution"):
-                await self.srv._install_plugin(
+                mock.patch.object(xs, "_app_class_available") as find_class:
+            with self.assertRaisesRegex(xs.AppDependencyError, "No matching distribution"):
+                await self.srv._install_app(
                     uploaded, "demo.py", {}, validate=True, install_dependencies=True)
 
         find_class.assert_not_called()
         with open(init, "rb") as source:
-            self.assertEqual(source.read(), b"# old plugin\n")
+            self.assertEqual(source.read(), b"# old app\n")
         self.assertEqual(os.listdir(self.tmp), ["demo"])
 
     @gen_test
     async def test_invalid_metadata_stops_creation_before_pip(self):
         uploaded = b'# /// script\n# dependencies = ["package=>1"]\n# ///\n'
         with mock.patch.object(xs.subprocess, "run") as pip:
-            with self.assertRaisesRegex(xs.PluginDependencyError, "__init__.py"):
-                await self.srv._install_plugin(
+            with self.assertRaisesRegex(xs.AppDependencyError, "__init__.py"):
+                await self.srv._install_app(
                     uploaded, "demo.py", {}, validate=True, install_dependencies=True)
         pip.assert_not_called()
         self.assertEqual(os.listdir(self.tmp), [])
@@ -296,8 +296,8 @@ class UploadPackageTests(AsyncTestCase):
 
         new_cls = type("NewClass", (), {})
         with mock.patch.object(
-                xs, "_plugin_class_available", return_value=new_cls):
-            ok = await self.srv._install_plugin(
+                xs, "_app_class_available", return_value=new_cls):
+            ok = await self.srv._install_app(
                 b"class NewClass: pass\n", "demo.py", {},
                 validate=True, expected_class="OldClass")
 

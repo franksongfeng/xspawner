@@ -9,14 +9,17 @@
 set -euo pipefail
 
 : "${XSPAWNER_ID:=admin}"
-: "${XSPAWNER_PLUGIN:=administrator}"
+: "${XSPAWNER_APP:=administrator}"
 : "${XSPAWNER_HOST:=127.0.0.1}"
 : "${XSPAWNER_PORT:=8000}"
 : "${XSPAWNER_ACCESS:=0.0.0.0}"
 : "${XSPAWNER_SEVERITY:=info}"
 : "${XSPAWNER_DATA_DIR:=/data}"
+: "${XSPAWNER_APP_DIR:=/opt/xspawner/user-apps}"
 XSPAWNER_CLUSTER=$(/opt/venv/bin/python -c \
     'from xspawner.constants import CLUSTER; print(CLUSTER)')
+export XSPAWNER_CLUSTER XSPAWNER_DATA_DIR XSPAWNER_APP_DIR
+mkdir -p "${XSPAWNER_DATA_DIR}" "${XSPAWNER_APP_DIR}"
 
 # ── 可选的 pip 依赖 ────────────────────────────────────────────────────────
 if [ -n "${XSPAWNER_LIBS:-}" ]; then
@@ -34,7 +37,7 @@ fi
 # ── 生成 administrator 启动脚本（避免手写 systemd 转义）───────────────────
 args=(
     --id "${XSPAWNER_ID}"
-    --plugin "${XSPAWNER_PLUGIN}"
+    --app "${XSPAWNER_APP}"
     --host "${XSPAWNER_HOST}"
     --port "${XSPAWNER_PORT}"
     --access "${XSPAWNER_ACCESS}"
@@ -97,6 +100,26 @@ ln -sf "/etc/systemd/system/${UNIT_NAME}.socket" \
 ln -sf "/etc/systemd/system/${UNIT_NAME}.service" \
     "/etc/systemd/system/multi-user.target.wants/${UNIT_NAME}.service"
 
+# 容器重建后根据 SQLite 登记恢复子服务单元。
+root_addr="${XSPAWNER_PARENT_ADDR:-}"
+if [ -z "${XSPAWNER_PARENT:-}" ]; then
+    scheme=http
+    if [ "${XSPAWNER_SSL:-false}" = "true" ] && [ -n "${XSPAWNER_CERTFILE:-}" ] && [ -n "${XSPAWNER_KEYFILE:-}" ]; then
+        scheme=https
+    fi
+    root_addr="${scheme}://${XSPAWNER_HOST}:${XSPAWNER_PORT}"
+fi
+(
+    cd /opt/xspawner
+    /opt/venv/bin/python -c '
+import sys
+from xspawner.service import restore_service_units
+
+count = restore_service_units(sys.argv[1], int(sys.argv[2]), sys.argv[3])
+print(f"[entrypoint] restored {count} child service(s)")
+' "${XSPAWNER_ID}" "${XSPAWNER_PORT}" "${root_addr}"
+)
+
 # 容器里不需要的设备/登录服务
 for unit in \
     systemd-udevd.service \
@@ -116,6 +139,7 @@ done
     printf 'DefaultEnvironment='
     printf ' "XSPAWNER_CLUSTER=%s"' "${XSPAWNER_CLUSTER}"
     printf ' "XSPAWNER_DATA_DIR=%s"' "${XSPAWNER_DATA_DIR}"
+    printf ' "XSPAWNER_APP_DIR=%s"' "${XSPAWNER_APP_DIR}"
     printf ' "PYTHONPATH=/opt/xspawner"'
     printf ' "PATH=/opt/venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"'
     printf ' "LANG=C.UTF-8"'

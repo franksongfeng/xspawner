@@ -1,7 +1,7 @@
 #!/bin/bash
 # 删除一个 xspawner 集群。
 #
-# 默认删除容器，保留数据卷和插件卷。
+# 默认删除容器，保留数据卷和应用卷。
 # 加 --purge 才会删除命名卷（不可恢复，请先备份）。
 #
 # 用法:
@@ -34,7 +34,7 @@ source deploy/lib-cluster.sh
 validate_cluster_name "$CLUSTER"
 
 if [ "${PURGE}" = "true" ]; then
-    echo "WARNING: --purge will delete data, plugins and certs volumes" >&2
+    echo "WARNING: --purge will delete data, apps and certs volumes" >&2
 fi
 
 NAME="xspawner-${CLUSTER}-admin"
@@ -48,7 +48,7 @@ else
 fi
 
 if [ "${PURGE}" = "true" ]; then
-    for suffix in data plugins certs; do
+    for suffix in data apps plugins certs; do
         volume="xspawner-${CLUSTER}-${suffix}"
         if docker volume inspect "${volume}" >/dev/null 2>&1; then
             docker volume rm "${volume}" >/dev/null
@@ -57,8 +57,12 @@ if [ "${PURGE}" = "true" ]; then
     done
 else
     echo "volumes retained:"
-    echo "  xspawner-${CLUSTER}-data"
-    echo "  xspawner-${CLUSTER}-plugins"
+    for suffix in data apps plugins certs; do
+        volume="xspawner-${CLUSTER}-${suffix}"
+        if docker volume inspect "${volume}" >/dev/null 2>&1; then
+            echo "  ${volume}"
+        fi
+    done
     echo "use --purge to delete them"
 fi
 

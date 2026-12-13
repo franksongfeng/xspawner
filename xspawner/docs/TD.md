@@ -28,9 +28,9 @@ classDiagram
         _stop_child
         _test_child
         _deploy_child
-        _upload_plugin
-        _download_plugin
-        _clean_plugin
+        _upload_app
+        _download_app
+        _clean_app
     }
 
     class Administrator {
@@ -52,8 +52,8 @@ classDiagram
 
 - **Workerable** 定义应用或服务的基础接口。
 - **Worker** 实现 Web 请求调度和通用 Store 接口。
-- **Manager** 提供子服务配置查询、端口查询和插件管理 API。
-- **Administrator** 是 `administrator` 插件提供的默认根服务类，负责子服务管理。它作为根服务运行时，还通过 `/proxy/<id>/` 代理已登记的子服务。[HTTP 路由参考](PATH.md)
+- **Manager** 提供子服务配置查询、端口查询和应用管理 API。
+- **Administrator** 是核心模块 `xspawner.administrator` 提供的默认根服务类，负责子服务管理。它作为根服务运行时，还通过 `/proxy/<id>/` 代理已登记的子服务。[HTTP 路由参考](PATH.md)
 
 `Worker` 和 `Manager` 是基类。服务实例由 `Administrator` 等具体子类创建。
 
@@ -63,11 +63,11 @@ classDiagram
 flowchart TD
     s1["admin（administrator）"]
 
-    a["a（业务插件）"]
+    a["a（业务应用）"]
     s2["s2（administrator）"]
     
-    d["d（业务插件）"]
-    e["e（业务插件）"]
+    d["d（业务应用）"]
+    e["e（业务应用）"]
 
     s1 --> a
     s1 --> s2
@@ -77,7 +77,7 @@ flowchart TD
 ```
 
 - 一个集群由根 administrator 服务和它管理的子服务组成。子 administrator 服务也可以管理自己的子服务。
-- 箭头表示上级启动和停止下级服务。业务插件通常位于叶节点。
+- 箭头表示上级启动和停止下级服务。业务应用通常位于叶节点。
 - 同一局域网主机可运行多个集群，通过各自的根服务端口访问。
 
 ### 子服务代理
@@ -94,7 +94,7 @@ flowchart TD
 
 ### Store
 
-每个服务实例在集群共享的 SQLite 数据库中使用独立的状态表 `t_<服务 ID>`。服务启动时先调用 `set_store_table(service_id)` 指定表名，再调用 `open_database(conn, plugin_module=...)` 初始化数据库并注册插件的 ORM 模型。
+每个服务实例在集群共享的 SQLite 数据库中使用独立的状态表 `t_<服务 ID>`。服务启动时先调用 `set_store_table(service_id)` 指定表名，再调用 `open_database(conn, app_module=...)` 初始化数据库并注册应用的 ORM 模型。
 
 | 字段 | 定义 |
 | --- | --- |
@@ -114,7 +114,7 @@ flowchart TD
 | `updateValue(id, value)` | 更新已有记录的 `value` 并保留原 `agg`。更新成功返回 `True`，键不存在时返回 `False`。 |
 | `delValue(id)` | 按主键直接删除记录。删除成功返回 `True`，键不存在时返回 `False`。 |
 
-`Worker` 通过 `self._store` 引用 `Store` 模型类，并提供同名的异步实例方法。`Manager` 继承这个引用和这些方法。插件可调用 `await self.getValues(agg)` 或 `await self.addValue(id, value, agg=agg)` 指定分组，通过 `await self.getAggs()` 枚举分组，通过 `await self.checkId(id)` 检查主键是否存在。
+`Worker` 通过 `self._store` 引用 `Store` 模型类，并提供同名的异步实例方法。`Manager` 继承这个引用和这些方法。应用可调用 `await self.getValues(agg)` 或 `await self.addValue(id, value, agg=agg)` 指定分组，通过 `await self.getAggs()` 枚举分组，通过 `await self.checkId(id)` 检查主键是否存在。
 
 父服务用 `await self.addValue(str(uuid.uuid4()), child_config, "Children")` 登记子服务，其中 `child_config` 是配置字典，逻辑服务 ID 保存在 `child_config["id"]`。用 `await self.getValues(agg="Children")` 获取 `{UUID 字符串: 配置字典}`。`Manager` 提供子服务配置查询，可用 `await self.getChildConfig(child_id)` 或 `await self.getChildConfigs()`，前者按逻辑服务 ID 查找单条记录，后者返回以逻辑服务 ID 为键的字典。
 
@@ -125,7 +125,7 @@ flowchart TD
 根 administrator 服务的启动脚本和各子服务的 systemd 单元都调用 `python -m xspawner`。下列命令展示容器内根服务的启动形式：
 
 ```bash
-XSPAWNER_CLUSTER=default /opt/venv/bin/python -u -m xspawner --id admin --plugin administrator --host localhost --port 8000 --access 0.0.0.0 --log --severity info
+XSPAWNER_CLUSTER=default /opt/venv/bin/python -u -m xspawner --id admin --app administrator --host localhost --port 8000 --access 0.0.0.0 --log --severity info
 ```
 
 #### 服务管理
@@ -134,12 +134,14 @@ XSPAWNER_CLUSTER=default /opt/venv/bin/python -u -m xspawner --id admin --plugin
 
 `POST /get_children` 返回当前服务登记的子服务逻辑 ID。启动已登记的子服务可调用 `POST /start_child`，请求体为 `{"id": "<child-id>"}`。创建尚未登记的子服务时，向该接口提交包含当前 `Config` 全部字段的请求体。
 
-根服务与子服务共用 `Config`。登记新建子服务时固定设置 `host="127.0.0.1"`、`access="127.0.0.1"`、`ssl=False`、`certfile=""` 和 `keyfile=""`。任意层级的子服务都用根服务地址加上 `/proxy/<id>` 生成对外地址。
+根服务与子服务共用 `Config`。`app` 是 application（应用）的名称。`administrator` 选择内置核心类，其他名称从 `XSPAWNER_APP_DIR` 指定的外部目录加载，使用独立的 `xspawner_apps` 命名空间。旧格式 SQLite 登记不参与恢复，需要用包含 `app` 的配置重新登记。
+
+登记新建子服务时固定设置 `host="127.0.0.1"`、`access="127.0.0.1"`、`ssl=False`、`certfile=""` 和 `keyfile=""`。任意层级的子服务都用根服务地址加上 `/proxy/<id>` 生成对外地址。
 
 | 操作 | 命令 |
 | --- | --- |
 | 部署 / 更新集群 | `./deploy/cluster.sh <cluster> <host> <root-port>` |
-| 在线备份数据库与插件 | `./deploy/backup.sh <cluster>` |
+| 在线备份数据库与应用 | `./deploy/backup.sh <cluster>` |
 | 删除集群（保留卷） | `./deploy/remove.sh <cluster>` |
 | 删除集群并清除卷 | `./deploy/remove.sh <cluster> --purge` |
 | 重启集群 | `docker restart xspawner-<cluster>-admin` |
@@ -155,7 +157,7 @@ XSPAWNER_CLUSTER=default /opt/venv/bin/python -u -m xspawner --id admin --plugin
 | --- | --- |
 | 集群名称 | `XSPAWNER_CLUSTER`，默认 `default`，匹配 `[a-z0-9_]+` |
 | `id` | `XSPAWNER_ID` |
-| `plugin` | `XSPAWNER_PLUGIN` |
+| `app` | `XSPAWNER_APP` |
 | `host` | `XSPAWNER_HOST` |
 | `port` | `XSPAWNER_PORT` |
 | `access` | `XSPAWNER_ACCESS` |
@@ -164,7 +166,7 @@ XSPAWNER_CLUSTER=default /opt/venv/bin/python -u -m xspawner --id admin --plugin
 | `ssl` / `certfile` / `keyfile` | `XSPAWNER_SSL` / `XSPAWNER_CERTFILE` / `XSPAWNER_KEYFILE` |
 | `additional` | `XSPAWNER_ADDITIONAL` |
 
-- `id` 是服务实例标识，`plugin` 是插件名称。
+- `id` 是服务实例标识，`app` 是应用名称。
 - `host` 是服务配置的主机名或 IP，`port` 是服务监听端口。根服务使用 `host` 生成对外地址。
 - `access` 是服务绑定的监听地址。`0.0.0.0` 监听所有 IPv4 接口，`127.0.0.1` 只监听回环接口。
 - `parent` 是启动当前服务的上级实例 ID。
@@ -194,7 +196,7 @@ docker exec xspawner-default-admin systemctl is-active default-admin.service def
 curl -fsS http://192.168.1.10:8000/ping
 ```
 
-通过界面启动子服务后，可以按实际实例 ID 查看单元状态。SQLite 数据库位于持久化卷中的 `/data/default.db`。在线备份请用脚本同时导出数据库和插件。
+通过界面启动子服务后，可以按实际实例 ID 查看单元状态。SQLite 数据库位于持久化卷中的 `/data/default.db`。在线备份请用脚本同时导出数据库和应用。
 
 ```bash
 docker exec xspawner-default-admin systemctl is-active default-hello.service default-hello.socket

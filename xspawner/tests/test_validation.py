@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 # Copyright © 2025 Song Feng.
 
-"""服务 id / 插件名校验与插件路径安全的单元测试。
+"""服务 id / 应用名校验与应用路径安全的单元测试。
 
 运行：
     python -m unittest discover -s xspawner/tests -t . -v
@@ -26,12 +26,13 @@ from uuid import UUID
 
 from tornado.testing import AsyncTestCase, gen_test
 
-from xspawner.constants import PLUGIN_DIR, Config
+from xspawner import validation
+from xspawner.constants import Config
 from xspawner.validation import (
-    is_valid_plugin_name,
+    is_valid_app_name,
     is_valid_port,
     is_valid_service_id,
-    plugin_realpath,
+    app_realpath,
 )
 
 try:
@@ -91,16 +92,16 @@ class ServiceIdTests(unittest.TestCase):
             self.assertFalse(is_valid_service_id(value), repr(value))
 
 
-class PluginNameTests(unittest.TestCase):
+class AppNameTests(unittest.TestCase):
     def test_accepts_module_names(self):
-        for value in ("administrator", "foo", "_tmp", "Plugin2"):
-            self.assertTrue(is_valid_plugin_name(value), value)
+        for value in ("administrator", "foo", "_tmp", "App2"):
+            self.assertTrue(is_valid_app_name(value), value)
 
     def test_rejects_bad_names(self):
         for value in ("", ".", "..", ".administrator", "administrator.encryption",
                       "a-b", "a/b", "../x", "a b", "管理员", "1abc", "a" * 65,
                       None, 1):
-            self.assertFalse(is_valid_plugin_name(value), repr(value))
+            self.assertFalse(is_valid_app_name(value), repr(value))
 
 
 class PortTests(unittest.TestCase):
@@ -113,41 +114,44 @@ class PortTests(unittest.TestCase):
             self.assertFalse(is_valid_port(value), repr(value))
 
 
-class PluginRealpathTests(unittest.TestCase):
+class AppRealpathTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.old_cwd = os.getcwd()
-        self.plugins = os.path.join(self.tmp, PLUGIN_DIR)
-        os.makedirs(os.path.join(self.plugins, "foo"))
+        self.apps = os.path.join(self.tmp, "apps")
+        patcher = mock.patch.object(validation, "APP_DIR", self.apps)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        os.makedirs(os.path.join(self.apps, "foo"))
         os.chdir(self.tmp)
 
     def tearDown(self):
         os.chdir(self.old_cwd)
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def test_inside_plugins(self):
-        target = plugin_realpath("foo", "foo.py")
-        self.assertTrue(target.startswith(os.path.realpath(self.plugins) + os.sep))
+    def test_inside_apps(self):
+        target = app_realpath("foo", "foo.py")
+        self.assertTrue(target.startswith(os.path.realpath(self.apps) + os.sep))
 
     def test_rejects_escape(self):
         for parts in (("../foo",), ("/etc/passwd",), ("foo", "..", "..", "bar")):
             with self.assertRaises(ValueError, msg=str(parts)):
-                plugin_realpath(*parts)
+                app_realpath(*parts)
 
     def test_rejects_empty(self):
         with self.assertRaises(ValueError):
-            plugin_realpath()
+            app_realpath()
 
     def test_rejects_symlink_escape(self):
         outside = os.path.join(self.tmp, "outside")
         os.makedirs(outside)
-        link = os.path.join(self.plugins, "link")
+        link = os.path.join(self.apps, "link")
         try:
             os.symlink(outside, link)
         except (OSError, NotImplementedError):      # Windows 无权限时跳过
             self.skipTest("当前平台不允许创建符号链接")
         with self.assertRaises(ValueError):
-            plugin_realpath("link", "x.py")
+            app_realpath("link", "x.py")
 
 
 class _NullLogger:
@@ -159,7 +163,7 @@ class _NullLogger:
 
 def _make_config(**overrides):
     fields = dict(
-        id="admin", plugin="administrator", host="example.com", port=8000,
+        id="admin", app="administrator", host="example.com", port=8000,
         access="127.0.0.1", parent="", log=True, severity="info",
         ssl=False, certfile="", keyfile="", additional="",
     )
@@ -383,8 +387,8 @@ class StartChildTests(AsyncTestCase):
     @gen_test
     async def test_invalid_config_is_rejected(self):
         for overrides in (
-            {"plugin": "administrator.encryption"},
-            {"plugin": "a-b"},
+            {"app": "administrator.encryption"},
+            {"app": "a-b"},
             {"port": 0},
             {"port": 70000},
             {"port": 8000},
@@ -475,7 +479,7 @@ class DeployChildValidationTests(AsyncTestCase):
     def setUp(self):
         super().setUp()
         self.srv = _bare_server()
-        self.srv._install_plugin = mock.AsyncMock(return_value=True)
+        self.srv._install_app = mock.AsyncMock(return_value=True)
         self.srv.getValues = mock.AsyncMock(return_value={})
         self.srv.addValue = mock.AsyncMock(return_value=True)
         self.srv.delValue = mock.AsyncMock(return_value=True)
@@ -485,21 +489,21 @@ class DeployChildValidationTests(AsyncTestCase):
         rt = await self.srv._deploy_child(
             None, b"x=1", "ok.py", {"id": "../evil", "port": "9000"})
         self.assertFalse(rt)
-        self.srv._install_plugin.assert_not_called()
+        self.srv._install_app.assert_not_called()
 
     @gen_test
     async def test_rejects_invalid_port(self):
         rt = await self.srv._deploy_child(
             None, b"x=1", "ok.py", {"id": "child", "port": "70000"})
         self.assertFalse(rt)
-        self.srv._install_plugin.assert_not_called()
+        self.srv._install_app.assert_not_called()
 
     @gen_test
-    async def test_rejects_invalid_plugin_file_name(self):
+    async def test_rejects_invalid_app_file_name(self):
         rt = await self.srv._deploy_child(
             None, b"x=1", "bad-name.py", {"id": "child", "port": "9000"})
         self.assertFalse(rt)
-        self.srv._install_plugin.assert_not_called()
+        self.srv._install_app.assert_not_called()
 
     @gen_test
     async def test_rejects_existing_logical_id_from_children_group(self):
@@ -510,7 +514,7 @@ class DeployChildValidationTests(AsyncTestCase):
             None, b"x=1", "ok.py", {"id": "child", "port": "9000"})
         self.assertFalse(rt)
         self.srv.getValues.assert_awaited_once_with(agg="Children")
-        self.srv._install_plugin.assert_not_awaited()
+        self.srv._install_app.assert_not_awaited()
 
     @gen_test
     async def test_cleanup_when_start_raises(self):
@@ -522,12 +526,12 @@ class DeployChildValidationTests(AsyncTestCase):
 
     @gen_test
     async def test_dependency_failure_prevents_registration_and_start(self):
-        self.srv._install_plugin.side_effect = xs.PluginDependencyError("pip failed")
+        self.srv._install_app.side_effect = xs.AppDependencyError("pip failed")
         self.srv._start_child = mock.AsyncMock()
         data = {"id": "child", "port": "9000"}
         rt = await self.srv._deploy_child(None, b"x=1", "ok.py", data)
         self.assertFalse(rt)
-        self.srv._install_plugin.assert_awaited_once_with(
+        self.srv._install_app.assert_awaited_once_with(
             b"x=1", "ok.py", data, validate=True, install_dependencies=True)
         self.srv.addValue.assert_not_called()
         self.srv._start_child.assert_not_called()
@@ -553,25 +557,29 @@ class DeployChildValidationTests(AsyncTestCase):
         self.assertTrue(rt)
         value = self.srv.addValue.await_args.args[1]
         self.assertEqual(value, _make_config(
-            id="child", plugin="ok", host="127.0.0.1", port=9000, parent="admin",
+            id="child", app="ok", host="127.0.0.1", port=9000, parent="admin",
         )._asdict())
         self.srv.delValue.assert_not_awaited()
 
 
 @unittest.skipIf(xs is None, SKIP_REASON)
-class PluginOpsTests(AsyncTestCase):
+class AppOpsTests(AsyncTestCase):
     def setUp(self):
         super().setUp()
         self.tmp = tempfile.mkdtemp()
         self.old_cwd = os.getcwd()
-        self.plugins = os.path.join(self.tmp, PLUGIN_DIR)
-        os.makedirs(os.path.join(self.plugins, "administrator"))
-        with open(os.path.join(self.plugins, "administrator", "encryption.py"), "w", newline="\n") as f:
+        self.apps = os.path.join(self.tmp, "apps")
+        for module in (xs, validation):
+            patcher = mock.patch.object(module, "APP_DIR", self.apps)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        os.makedirs(os.path.join(self.apps, "administrator"))
+        with open(os.path.join(self.apps, "administrator", "encryption.py"), "w", newline="\n") as f:
             f.write("# admin\n")
-        os.makedirs(os.path.join(self.plugins, "bar"))
-        with open(os.path.join(self.plugins, "bar", "bar.py"), "w", newline="\n") as f:
+        os.makedirs(os.path.join(self.apps, "bar"))
+        with open(os.path.join(self.apps, "bar", "bar.py"), "w", newline="\n") as f:
             f.write("# bar\n")
-        with open(os.path.join(self.plugins, "foo.py"), "w", newline="\n") as f:
+        with open(os.path.join(self.apps, "foo.py"), "w", newline="\n") as f:
             f.write("# foo\n")
         os.chdir(self.tmp)
         self.srv = _bare_server()
@@ -585,79 +593,79 @@ class PluginOpsTests(AsyncTestCase):
     async def test_clean_rejects_root_names(self):
         for bad in (".", "..", ".administrator", "administrator.encryption",
                     "administrator", "spawner", "a/b"):
-            rt = await self.srv._clean_plugin(None, {"plugin": bad})
+            rt = await self.srv._clean_app(None, {"app": bad})
             self.assertFalse(rt, bad)
-        self.assertTrue(os.path.isdir(os.path.join(self.plugins, "administrator")))
+        self.assertTrue(os.path.isdir(os.path.join(self.apps, "administrator")))
         self.assertTrue(os.path.isfile(os.path.join(
-            self.plugins, "administrator", "encryption.py")))
+            self.apps, "administrator", "encryption.py")))
 
     @gen_test
-    async def test_clean_removes_plugin_package(self):
-        rt = await self.srv._clean_plugin(None, {"plugin": "bar"})
+    async def test_clean_removes_app_package(self):
+        rt = await self.srv._clean_app(None, {"app": "bar"})
         self.assertTrue(rt)
-        self.assertFalse(os.path.exists(os.path.join(self.plugins, "bar")))
+        self.assertFalse(os.path.exists(os.path.join(self.apps, "bar")))
 
     @gen_test
-    async def test_clean_removes_plugin_module(self):
-        rt = await self.srv._clean_plugin(None, {"plugin": "foo"})
+    async def test_clean_removes_app_module(self):
+        rt = await self.srv._clean_app(None, {"app": "foo"})
         self.assertTrue(rt)
-        self.assertFalse(os.path.exists(os.path.join(self.plugins, "foo.py")))
+        self.assertFalse(os.path.exists(os.path.join(self.apps, "foo.py")))
 
     @gen_test
     async def test_download_rejects_invalid_name(self):
-        rt = await self.srv._download_plugin(None, {"plugin": "."})
+        rt = await self.srv._download_app(None, {"app": "."})
         self.assertFalse(rt)
 
     @gen_test
     async def test_download_module(self):
-        rt = await self.srv._download_plugin(None, {"plugin": "foo"})
+        rt = await self.srv._download_app(None, {"app": "foo"})
         self.assertIsInstance(rt, tuple)
         self.assertEqual(rt[1], "foo.py")
         self.assertEqual(rt[0], b"# foo\n")
 
     @gen_test
     async def test_download_package(self):
-        rt = await self.srv._download_plugin(None, {"plugin": "bar"})
+        rt = await self.srv._download_app(None, {"app": "bar"})
         self.assertIsInstance(rt, tuple)
         self.assertEqual(rt[1], "bar.zip")
         with zipfile.ZipFile(io.BytesIO(rt[0])) as zipf:
             self.assertIn("bar/bar.py", zipf.namelist())
         # 临时 zip 不应残留
-        self.assertFalse(os.path.exists(os.path.join(self.plugins, "bar.zip")))
+        self.assertFalse(os.path.exists(os.path.join(self.apps, "bar.zip")))
 
     @gen_test
     async def test_upload_rejects_unsupported_or_bad_names(self):
         for fname in ("evil.txt", "a-b.py", "..py", ".py"):
-            rt = await self.srv._upload_plugin(None, b"x=1", fname, {})
+            rt = await self.srv._upload_app(None, b"x=1", fname, {})
             self.assertFalse(rt, fname)
 
     @gen_test
     async def test_upload_module_becomes_package(self):
-        rt = await self.srv._upload_plugin(None, b"print(1)\n", "OK.PY", {})
+        rt = await self.srv._upload_app(None, b"print(1)\n", "OK.PY", {})
         self.assertTrue(rt)
         self.assertTrue(os.path.isfile(
-            os.path.join(self.plugins, "OK", "__init__.py")))
+            os.path.join(self.apps, "OK", "__init__.py")))
         self.assertFalse(os.path.exists(
-            os.path.join(self.plugins, "OK.py")))
+            os.path.join(self.apps, "OK.py")))
 
     @gen_test
     async def test_upload_rejects_zip_traversal(self):
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w") as zipf:
             zipf.writestr("../evil.py", "print(1)\n")
-        rt = await self.srv._upload_plugin(None, buf.getvalue(), "pkg.zip", {})
+        rt = await self.srv._upload_app(None, buf.getvalue(), "pkg.zip", {})
         self.assertFalse(rt)
         self.assertFalse(os.path.exists(os.path.join(self.tmp, "evil.py")))
 
     @gen_test
-    async def test_upload_rejects_zip_overwriting_other_plugin(self):
+    async def test_upload_rejects_zip_overwriting_other_app(self):
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w") as zipf:
             zipf.writestr("administrator/administrator.py", "print('pwn')\n")
-        rt = await self.srv._upload_plugin(None, buf.getvalue(), "foo.zip", {})
+        rt = await self.srv._upload_app(None, buf.getvalue(), "foo.zip", {})
         self.assertFalse(rt)
         self.assertFalse(os.path.exists(os.path.join(
-            self.plugins, "administrator", "administrator.py")))
+            self.apps, "administrator", "administrator.py")))
 
     @gen_test
     async def test_upload_accepts_matching_package_zip(self):
@@ -665,10 +673,10 @@ class PluginOpsTests(AsyncTestCase):
         with zipfile.ZipFile(buf, "w") as zipf:
             zipf.writestr("pkg2/__init__.py", "# pkg2\n")
             zipf.writestr("pkg2/pkg2.py", "# pkg2\n")
-        rt = await self.srv._upload_plugin(None, buf.getvalue(), "pkg2.zip", {})
+        rt = await self.srv._upload_app(None, buf.getvalue(), "pkg2.zip", {})
         self.assertTrue(rt)
-        self.assertTrue(os.path.isfile(os.path.join(self.plugins, "pkg2", "pkg2.py")))
-        self.assertTrue(os.path.isfile(os.path.join(self.plugins, "pkg2", "__init__.py")))
+        self.assertTrue(os.path.isfile(os.path.join(self.apps, "pkg2", "pkg2.py")))
+        self.assertTrue(os.path.isfile(os.path.join(self.apps, "pkg2", "__init__.py")))
 
 
 if __name__ == "__main__":
