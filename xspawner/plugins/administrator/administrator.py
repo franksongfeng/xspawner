@@ -18,6 +18,7 @@ import shutil
 import traceback
 import tempfile
 import zipfile
+from urllib.parse import urlsplit
 
 from pywebio import *
 from pywebio.input import *
@@ -159,6 +160,14 @@ class Administrator(Manager): # NOQA
 
         # ---- 收集主服务 + 子服务数据 ----
         rows = []
+        origin = info.origin
+
+        def display_addr(addr):
+            if not isinstance(addr, str) or not addr.strip() or addr == "-":
+                return "-"
+            if origin.startswith(("http://", "https://")):
+                return origin + urlsplit(addr).path
+            return addr
 
         # 主服务本身作为第一行
         rows.append({
@@ -167,7 +176,7 @@ class Administrator(Manager): # NOQA
             "vsn":  self.getVersion(),
             "pid":  self.getPid(),
             "time": self.getPidTime(),
-            "addr": self.getAddr(),
+            "addr": display_addr(self.getAddr()),
         })
 
         # 子服务信息并发查询：某个子服务已停止/失联时只影响它自己那行，
@@ -192,7 +201,7 @@ class Administrator(Manager): # NOQA
                 "vsn":  info.get("vsn", "-"),
                 "pid":  info.get("pid", "-"),
                 "time": info.get("start_time", "-"),
-                "addr": (info.get("addr") or "-") if has_proxy else "-",
+                "addr": display_addr(info.get("addr")) if has_proxy else "-",
             }
 
         if children:
