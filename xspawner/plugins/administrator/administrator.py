@@ -245,13 +245,12 @@ class Administrator(Manager): # NOQA
         put_table(table)
 
         put_html(tab_title.format("操作"))
-        addr = self.getAddr()
         funcs = [
-            {"name": "启动服务", "url": "{}/start".format(addr)},
-            {"name": "更新服务", "url": "{}/upgrade".format(addr)},
-            {"name": "停止服务", "url": "{}/stop".format(addr)},
-            {"name": "查看日志", "url": "{}/trace".format(addr)},
-            {"name": "调试接口", "url": "{}/debug".format(addr)},
+            {"name": "启动服务", "url": "./start"},
+            {"name": "更新服务", "url": "./upgrade"},
+            {"name": "停止服务", "url": "./stop"},
+            {"name": "查看日志", "url": "./trace"},
+            {"name": "调试接口", "url": "./debug"},
         ]
         funcs_text = "\n".join(
             f"- [{item['name']}]({item['url']})" for item in funcs
@@ -425,7 +424,7 @@ class Administrator(Manager): # NOQA
         children = sorted(await self.getChildConfigs())
         if not children:
             put_info("当前没有已登记的子服务可更新。")
-            put_link("返回首页", url="{}/".format(self.getAddr()))
+            put_link("返回首页", url="./")
             return
 
         data = await input_group(
