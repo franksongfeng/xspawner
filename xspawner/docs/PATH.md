@@ -20,11 +20,11 @@
 
 | Path | HTTP 方法 | 用途 |
 | --- | --- | --- |
-| `/proxy/<id>`、`/proxy/<id>/<path>` | GET、POST、PUT、DELETE、PATCH、HEAD、OPTIONS | 将请求转发到根服务直接登记的子服务。GET 支持 WebSocket 升级。也可转发 SSE。 |
+| `/proxy/<id>`、`/proxy/<id>/<path>` | GET、POST、PUT、DELETE、PATCH、HEAD、OPTIONS | 按 ID 查找并转发到服务树中的子服务。GET 支持 WebSocket 升级。也可转发 SSE。 |
 
 代理会去掉当前一级 `/proxy/<id>` 前缀，并保留后续路径和查询参数。访问子服务首页的普通 GET 或 HEAD 请求会重定向到带末尾斜杠的路径。未登记的子服务返回 `404`，无法连接子服务时返回 `502`。
 
-例如，`GET /proxy/demo/ping` 请求根服务的子服务 `demo` 的 `/ping`。子服务创建的下级服务只可通过本机监听端口访问。
+例如，`GET /proxy/demo/ping` 请求 `demo` 的 `/ping`。即使 `job` 是 `demo` 的子服务，外部仍直接使用根服务上的 `GET /proxy/job/ping`。
 
 ## Manager
 

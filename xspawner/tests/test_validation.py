@@ -371,12 +371,14 @@ class StartChildTests(AsyncTestCase):
         self.srv.addValue.assert_not_called()
 
     @gen_test
-    async def test_non_root_service_starts_children_without_a_public_proxy_address(self):
+    async def test_non_root_service_passes_the_root_proxy_address_to_children(self):
         self.srv._config = _make_config(id="admin2", parent="admin")
         config = _make_config(id="child", parent="admin2", port=8102)
-        rt, open_mock = await self._start({"id": "child"}, stored=config._asdict())
+        root_addr = "https://example.com:8000"
+        with mock.patch.dict(os.environ, {"XSPAWNER_PARENT_ADDR": root_addr}):
+            rt, open_mock = await self._start({"id": "child"}, stored=config._asdict())
         self.assertEqual(rt, {"id": "child", "pid": 321})
-        open_mock.assert_called_once_with(config, "")
+        open_mock.assert_called_once_with(config, root_addr)
 
     @gen_test
     async def test_invalid_config_is_rejected(self):

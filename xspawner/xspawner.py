@@ -20,6 +20,7 @@ import ast
 import traceback
 import datetime
 from contextlib import ExitStack
+from collections import OrderedDict, deque
 import functools
 import zipfile
 import uuid
@@ -34,7 +35,6 @@ from urllib.parse import quote, urlparse
 import ipaddress
 from asyncio import CancelledError, create_task
 from typing import Optional, Type
-
 
 # Third Libraries
 import tornado.ioloop
@@ -61,6 +61,7 @@ from xspawner.constants import (
 )
 from xspawner.store import open_database, config_to_dict, value_to_config, is_config_data, set_store_table, Store #NOQA
 from xspawner.store import set_store_logger
+from xspawner.store import get_service_values, get_sqlite_change_counters, list_tables
 from xspawner.service import open_service, close_service, get_service_status, upgrade_service # NOQA
 from xspawner.misc import getSSLContext, zip_folder, make_multipart_request, parse_reply, get_file_type, is_module_available, is_port_used, getWorkDir, get_similar_cls # NOQA
 from xspawner.validation import ( # NOQA
@@ -88,6 +89,7 @@ API_WAIT_TIMEOUT = 360
 CHILD_REAP_INTERVAL = int(os.environ.get("XSPAWNER_CHILD_REAP_INTERVAL", "60"))
 CHILD_DEAD_THRESHOLD = int(os.environ.get("XSPAWNER_CHILD_DEAD_THRESHOLD", "3"))
 CHILD_PROBE_TIMEOUT = int(os.environ.get("XSPAWNER_CHILD_PROBE_TIMEOUT", "5"))
+PORT_CACHE_SIZE = 128
 
 
 def _service_pid(status: dict):
@@ -594,22 +596,22 @@ class ProxyHandler(tornado.websocket.WebSocketHandler):
                 return
 
         worker = Worker.getInstance()
-        value = await worker.getChildConfig(srv_id)
+        srv_port = await worker.getPort(srv_id)
         if self._downstream_closed:
             self._auto_finish = False
             return
-        if value is None:
+        if srv_port is None:
             raise tornado.web.HTTPError(404)
         target = self._upstream_target(rest)
         if not websocket and self.request.method in ("GET", "HEAD") \
                 and not rest and not self.request.path.endswith("/"):
-            # 相对重定向保留浏览器地址中的各级代理前缀。
+            # 相对重定向保留子服务首页的请求路径。
             self.redirect(self.request.path.rsplit("/", 1)[-1] + target)
             return
         if websocket:
-            await self._proxy_websocket(value["port"], target)
+            await self._proxy_websocket(srv_port, target)
         else:
-            await self._proxy_http(worker, srv_id, value["port"], target)
+            await self._proxy_http(worker, srv_id, srv_port, target)
 
     async def _proxy_http(self, worker, srv_id, port, target):
         client = tornado.tcpclient.TCPClient()
@@ -912,6 +914,8 @@ class Worker(Workerable):
         # create request queue
         self._req_queue = tornado.queues.Queue(256)
         self._child_registration_lock = tornado.locks.Lock()
+        self._port_cache = OrderedDict()
+        self._port_cache_counters = None
 
 
         # start logger
@@ -1280,12 +1284,16 @@ class Worker(Workerable):
     async def delValue(self, id: str) -> bool:
         return await self._store.delValue(id)
 
-    async def _child_records(self):
-        records = await self.getValues(agg=CHILDREN_AGG)
+    async def _child_records(self, parent_id=None):
+        if parent_id is None or parent_id == self._config.id:
+            parent_id = self._config.id
+            records = await self.getValues(agg=CHILDREN_AGG)
+        else:
+            records = await get_service_values(parent_id, CHILDREN_AGG)
         return {
             value["id"]: (key, value) for key, value in records.items()
-            if is_config_data(value) and value["parent"] == self._config.id
-            and is_valid_service_id(value["id"]) and value["id"] != self._config.id
+            if is_config_data(value) and value["parent"] == parent_id
+            and is_valid_service_id(value["id"]) and value["id"] != parent_id
         }
 
     async def getChildConfigs(self) -> dict:
@@ -1296,6 +1304,53 @@ class Worker(Workerable):
         """Return the registered child configuration, or None."""
         record = (await self._child_records()).get(child_id)
         return record[1] if record else None
+
+    async def getPort(self, id: str) -> Optional[int]:
+        """Find a registered descendant's port, preferring the nearest level."""
+        if not is_valid_service_id(id) or id == self._config.id:
+            return None
+
+        try:
+            counters = await get_sqlite_change_counters()
+        except Exception as exc:
+            self.dLog(f"could not read port cache version: {exc}")
+            counters = None
+        if counters != self._port_cache_counters:
+            self._port_cache = OrderedDict()
+            self._port_cache_counters = counters
+        cache = self._port_cache
+        if id in cache:
+            cache.move_to_end(id)
+            return cache[id]
+
+        port = await self._find_child_port(id)
+        if port is not None and counters is not None:
+            cache[id] = port
+            cache.move_to_end(id)
+            if len(cache) > PORT_CACHE_SIZE:
+                cache.popitem(last=False)
+        return port
+
+    async def _find_child_port(self, child_id: str) -> Optional[int]:
+        root_id = self._config.id
+        pending = deque([root_id])
+        visited = {root_id}
+        tables = None
+        while pending:
+            parent_id = pending.popleft()
+            if parent_id != root_id:
+                if tables is None:
+                    tables = set(await list_tables())
+                if f"t_{parent_id}" not in tables:
+                    continue
+            records = await self._child_records(parent_id)
+            record = records.get(child_id)
+            if record and is_valid_port(record[1]["port"]):
+                return int(record[1]["port"])
+            for service_id in sorted(records.keys() - visited):
+                pending.append(service_id)
+                visited.add(service_id)
+        return None
 
 
     # 所有子类共享单例
@@ -1422,6 +1477,11 @@ class Worker(Workerable):
 
 
 class Manager(Worker): # NOQA
+
+    def _child_proxy_base(self) -> str:
+        if self._config.parent:
+            return os.environ.get("XSPAWNER_PARENT_ADDR", "")
+        return self.getAddr()
 
     def _make_child_config(self, **fields) -> Config:
         fields["parent"] = self._config.id
@@ -1558,7 +1618,7 @@ class Manager(Worker): # NOQA
             return False
 
         # 写入 unit 和等待 systemctl 都是同步操作。
-        parent_addr = self.getAddr() if not self._config.parent else ""
+        parent_addr = self._child_proxy_base()
         if not await self._ioloop.run_in_executor(None, open_service, child_config, parent_addr):
             self.eLog(f"failed to start child {child_config}!")
             return False
@@ -1644,7 +1704,7 @@ class Manager(Worker): # NOQA
 
         old_pid = _service_pid(get_service_status(child_id))
 
-        parent_addr = self.getAddr() if not self._config.parent else ""
+        parent_addr = self._child_proxy_base()
         if not upgrade_service(child_config, parent_addr):
             self.eLog(f"Failed to upgrade child {child_id}")
             return False

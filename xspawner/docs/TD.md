@@ -50,7 +50,7 @@ classDiagram
 - **Workerable** 定义应用或服务的基础接口。
 - **Worker** 实现 Web 请求调度。
 - **Manager** 提供子服务和插件管理 API。
-- **Administrator** 是 `administrator` 插件提供的默认根服务类，负责子服务管理。它作为根服务运行时，还通过 `/proxy/<id>/` 代理直接登记的子服务。[HTTP 路由参考](PATH.md)
+- **Administrator** 是 `administrator` 插件提供的默认根服务类，负责子服务管理。它作为根服务运行时，还通过 `/proxy/<id>/` 代理已登记的子服务。[HTTP 路由参考](PATH.md)
 
 `Worker` 和 `Manager` 是基类。服务实例由 `Administrator` 等具体子类创建。
 
@@ -79,11 +79,11 @@ flowchart TD
 
 ### 子服务代理
 
-`Worker.__init__` 只为根服务注册 `/proxy/<child-id>/` 及其子路径。代理在根服务 Store 的 `Children` 分组内按 `value.id` 查找直接登记的子服务，从配置读取端口，再通过 HTTP 或 WebSocket 连接本机 `127.0.0.1`。子服务的 systemd socket 只绑定回环地址。
+`Worker.__init__` 只为根服务注册 `/proxy/<child-id>/` 及其子路径。代理通过 `getPort(id)` 从当前服务的 `Children` 分组逐层查找登记记录，优先匹配较近的层，未找到时返回 `None`。SQLite 中已查到的端口按进程缓存，登记变更后重新查找。代理使用查到的端口，通过 HTTP 或 WebSocket 连接本机 `127.0.0.1`。
 
 同一集群的根服务和子服务运行在同一台主机，各用一个监听端口。根服务的 `getAddr()` 返回其局域网地址，例如 `http://192.168.1.10:8000`。子服务通过同一主机名和根服务端口访问，例如 `http://192.168.1.10:8000/proxy/demo/`。如果 `demo` 监听 `9001`，代理连接 `127.0.0.1:9001`。
 
-根服务启动或热升级子服务时，通过 `parent_addr` 将自己的完整地址写入子服务 systemd 单元的 `XSPAWNER_PARENT_ADDR`。直接子服务的 `getAddr()` 在该地址上追加 `/proxy/<id>`，返回值也用于 `POST /get_info` 的 `addr` 字段。子服务仍可管理自己的下级服务，这些下级服务公布本机回环地址。管理进程间的健康检查使用回环地址。
+父服务启动或热升级子服务时，通过 `parent_addr` 将根服务的地址写入子服务 systemd 单元的 `XSPAWNER_PARENT_ADDR`。子服务的 `getAddr()` 在根地址上追加 `/proxy/<id>`，返回值也用于 `POST /get_info` 的 `addr` 字段。任意层级的子服务都使用同样的一段代理前缀。管理进程间的健康检查使用回环地址。
 
 内置代理移除 `/proxy/<child-id>` 前缀，保留剩余路径和查询参数。例如，`/proxy/demo/items?tag=a` 转发为 `/items?tag=a`。访问子服务首页时，代理会将普通 GET 或 HEAD 请求从 `/proxy/demo` 重定向到 `/proxy/demo/`，使相对链接解析到子服务路径。子服务配置不存在时返回 `404`，无法连接上游时返回 `502`。
 

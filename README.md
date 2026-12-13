@@ -45,7 +45,7 @@ chmod +x deploy/*.sh
 
 Cluster names match `[a-z0-9_]+`. Open `http://192.168.1.10:8000/` on the LAN, using your deployment host's IP address or LAN hostname.
 
-The `Administrator` class in the `administrator` plugin is the default root service. It serves the management UI at `/` and proxies requests to its directly registered children at `/proxy/<child-id>/` on the same port. Child services listen on separate loopback ports. The proxy supports HTTP, SSE, and WebSocket. [HTTP routes](xspawner/docs/PATH.md)
+The `Administrator` class in the `administrator` plugin is the default root service. It serves the management UI at `/` and proxies requests to registered services at any depth in the cluster at `/proxy/<child-id>/` on the same port. Child services listen on separate loopback ports. The proxy supports HTTP, SSE, and WebSocket. [HTTP routes](xspawner/docs/PATH.md)
 
 The image can be distributed through your own registry instead of being rebuilt on every host:
 

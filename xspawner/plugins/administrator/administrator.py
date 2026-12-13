@@ -173,6 +173,7 @@ class Administrator(Manager): # NOQA
         # 子服务信息并发查询：某个子服务已停止/失联时只影响它自己那行，
         # 避免首页在渲染表格前被一个死服务阻塞。
         children = await self.getChildConfigs()
+        has_proxy = bool(self._child_proxy_base())
 
         async def _child_row(child_id, value):
             child_addr = self.getLocalAddr(value.get("port"))
@@ -191,7 +192,7 @@ class Administrator(Manager): # NOQA
                 "vsn":  info.get("vsn", "-"),
                 "pid":  info.get("pid", "-"),
                 "time": info.get("start_time", "-"),
-                "addr": (info.get("addr") or "-") if not self._config.parent else "-",
+                "addr": (info.get("addr") or "-") if has_proxy else "-",
             }
 
         if children:

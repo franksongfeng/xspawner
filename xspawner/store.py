@@ -7,11 +7,12 @@
 ##############################################################################
 
 import inspect
+import json
 import re
 import os
 import datetime
 import subprocess
-from typing import Optional
+from typing import Optional, Tuple
 from contextlib import asynccontextmanager
 
 import asyncpg
@@ -22,6 +23,7 @@ from urllib.parse import quote_plus, unquote_plus
 
 from xspawner.constants import Config
 from xspawner.log import Log
+from xspawner.validation import is_valid_service_id
 
 
 ##############################################################################
@@ -357,6 +359,35 @@ async def table_exists(name: str) -> bool:
     _check_ident(name)
     tables = await list_tables()
     return name in tables
+
+
+async def get_service_values(service_id: str, agg: str) -> dict:
+    """Read a service's state table without switching the process's Store model."""
+    if not is_valid_service_id(service_id):
+        return {}
+    table = _quote_pg_ident(f"t_{service_id}")
+    rows = await select_sql(f"SELECT id, value FROM {table} WHERE agg = ?", [agg])
+    records = {}
+    for row in rows:
+        value = row["value"]
+        if isinstance(value, (str, bytes)):
+            try:
+                value = json.loads(value)
+            except ValueError:
+                continue
+        records[row["id"]] = value
+    return records
+
+
+async def get_sqlite_change_counters() -> Optional[Tuple[object, int, int]]:
+    """Track SQLite changes from both the current connection and other connections."""
+    connection = get_database_connection()
+    if connection.capabilities.dialect != "sqlite":
+        return None
+    row = await select_one(
+        "SELECT data_version, total_changes() AS local_changes FROM pragma_data_version"
+    )
+    return (connection, row["data_version"], row["local_changes"]) if row else None
 
 
 async def describe_table(name: str) -> list:
