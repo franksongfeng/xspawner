@@ -45,9 +45,8 @@ if ! docker exec "${NAME}" test -f "${DB}"; then
     exit 1
 fi
 if [ -z "${APP_DIR}" ]; then
-    APP_DIR=$(docker exec "${NAME}" printenv XSPAWNER_APP_DIR \
-        || docker exec "${NAME}" printenv XSPAWNER_PLUGIN_DIR || true)
-    APP_DIR="${APP_DIR:-/opt/xspawner/xspawner/plugins}"
+    APP_DIR=$(docker exec "${NAME}" printenv XSPAWNER_APP_DIR || true)
+    APP_DIR="${APP_DIR:-/opt/xspawner/user-apps}"
 fi
 
 TS=$(date +%Y%m%d-%H%M%S)
@@ -58,7 +57,7 @@ docker exec "${NAME}" mkdir -p /data/backups
 printf ".backup '/data/backups/%s'\n" "${DB_FILE}" \
     | docker exec -i "${NAME}" sqlite3 "${DB}"
 docker exec "${NAME}" tar czf "/data/backups/${APP_FILE}" \
-    --exclude='./administrator' --exclude='./__init__.py' --exclude='./__pycache__' \
+    --exclude='./__pycache__' \
     -C "${APP_DIR}" .
 
 mkdir -p "${OUT_DIR}"

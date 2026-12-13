@@ -16,7 +16,7 @@ XSpawner provides the following key features:
 
 Each service instance has its own store table. `Store.getValues()` reads ungrouped records by default, `addValue()` creates a record, and `updateValue()` updates an existing record. Child configurations use UUID keys in the `Children` group and can be listed with `getValues(agg="Children")`. See the [Store reference](xspawner/docs/TD.md#store) for grouping and return values.
 
-`Config.app` names an application. Use `--app` on the command line and `XSPAWNER_APP` in the container environment.
+`Config.app` names a web application (the built-in `administrator` or a user-provided app). Use `--app` on the command line and `XSPAWNER_APP` in the container environment.
 
 ## Use Cases
 

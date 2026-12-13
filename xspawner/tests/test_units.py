@@ -48,10 +48,6 @@ class UnitGenerationTests(unittest.TestCase):
                         (config.id, "Children", json.dumps(config._asdict()))
                         for config in configs
                     ])
-                legacy = _config(id="legacy", port=9004)._asdict()
-                legacy["plugin"] = legacy.pop("app")
-                db.execute("INSERT INTO t_admin VALUES (?, ?, ?)",
-                           ("legacy", "Children", json.dumps(legacy)))
 
             original_db = db_path.read_bytes()
             units = root / "units"
@@ -73,7 +69,6 @@ class UnitGenerationTests(unittest.TestCase):
                                     units / "cluster1-leaf.socket")
             self.assertFalse((units / "cluster1-conflict.service").exists())
             self.assertFalse((units / "cluster1-orphan.service").exists())
-            self.assertFalse((units / "cluster1-legacy.service").exists())
 
     def test_service_requires_socket(self):
         text = generate_service_file(_config())

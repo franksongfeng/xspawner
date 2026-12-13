@@ -361,7 +361,7 @@ XSPAWNER_KEYFILE=/srv/xspawner/tls/privkey.pem \
 |---|---|---|
 | `XSPAWNER_CLUSTER` | `default` | 集群标识，匹配 `[a-z0-9_]+`，用于容器、卷、数据库和日志命名。使用 `cluster.sh` 时由第一个位置参数指定 |
 | `XSPAWNER_ID` | `admin` | 根 administrator 实例标识 |
-| `XSPAWNER_APP` | `administrator` | 根服务类型，`administrator` 选择核心 `Administrator`。使用 `cluster.sh` 时传入 `administrator` |
+| `XSPAWNER_APP` | `administrator` | 根服务使用的 Web 应用程序；`administrator` 表示内置核心应用。使用 `cluster.sh` 时传入 `administrator` |
 | `XSPAWNER_HOST` | `127.0.0.1` | 对外域名或 IP |
 | `XSPAWNER_PORT` | `8000` | 根 administrator 监听端口 |
 | `XSPAWNER_ACCESS` | `0.0.0.0` | 服务监听地址 |
@@ -413,7 +413,7 @@ SQLite 数据库和日志分别位于 `/data/<cluster>.db` 和 `/data/<cluster>.
 
 同一集群的服务实例共享数据库文件，各自使用 `t_<服务 ID>` 状态表。子服务配置以 UUID 为主键保存在 `Children` 分组。启动接口和 `/proxy/<child-id>/` 路由使用配置里的逻辑服务 ID。字段和接口见 [Store 技术文档](xspawner/docs/TD.md#store)。
 
-内置 `Administrator` 由核心模块 `xspawner.administrator` 提供，随镜像更新。用户应用从外部应用目录加载，文件保存在应用卷中。新版 `cluster.sh` 根据所选镜像确定挂载路径。有同集群的旧应用卷且尚未创建新卷时，脚本沿用原来的 `xspawner-<cluster>-plugins` 卷。手动运行新版镜像时，请把应用卷或 bind mount 目录挂到 `/opt/xspawner/user-apps`。
+内置 `Administrator` 由核心模块 `xspawner.administrator` 提供，随镜像更新。用户应用从外部应用目录加载，文件保存在应用卷中。`cluster.sh` 根据镜像的 `XSPAWNER_APP_DIR` 确定挂载路径。手动运行镜像时，请把应用卷或 bind mount 目录挂到 `/opt/xspawner/user-apps`。
 
 容器启动时从 SQLite 读取各层子服务的登记，重建并启用 systemd service 和 socket 单元。重建容器时，沿用原集群名、根服务 ID、数据卷和应用卷，含 `app` 字段的登记会自动恢复。旧格式登记不迁移，也不参与恢复，需要重新登记子服务。
 

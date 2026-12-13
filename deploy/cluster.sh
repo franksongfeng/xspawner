@@ -112,12 +112,8 @@ fi
 
 # ── 2. 持久化卷 ───────────────────────────────────────────────────────────
 APP_PATH=$(docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "${IMAGE}" \
-    | sed -n -e 's/^XSPAWNER_APP_DIR=//p' -e 's/^XSPAWNER_PLUGIN_DIR=//p')
-APP_PATH="${APP_PATH:-/opt/xspawner/xspawner/plugins}"
-if ! docker volume inspect "${APP_VOLUME}" >/dev/null 2>&1 \
-        && docker volume inspect "xspawner-${CLUSTER}-plugins" >/dev/null 2>&1; then
-    APP_VOLUME="xspawner-${CLUSTER}-plugins"
-fi
+    | sed -n -e 's/^XSPAWNER_APP_DIR=//p')
+APP_PATH="${APP_PATH:-/opt/xspawner/user-apps}"
 docker volume create "${DATA_VOLUME}" >/dev/null
 docker volume create "${APP_VOLUME}" >/dev/null
 

@@ -48,7 +48,7 @@ else
 fi
 
 if [ "${PURGE}" = "true" ]; then
-    for suffix in data apps plugins certs; do
+    for suffix in data apps certs; do
         volume="xspawner-${CLUSTER}-${suffix}"
         if docker volume inspect "${volume}" >/dev/null 2>&1; then
             docker volume rm "${volume}" >/dev/null
@@ -57,7 +57,7 @@ if [ "${PURGE}" = "true" ]; then
     done
 else
     echo "volumes retained:"
-    for suffix in data apps plugins certs; do
+    for suffix in data apps certs; do
         volume="xspawner-${CLUSTER}-${suffix}"
         if docker volume inspect "${volume}" >/dev/null 2>&1; then
             echo "  ${volume}"

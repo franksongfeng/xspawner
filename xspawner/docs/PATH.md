@@ -44,7 +44,7 @@
 
 普通 API 的 GET 参数来自查询字符串，POST 参数来自 JSON 请求体。启动、升级、停止和清理操作宜使用 POST。上传时使用 `file` 作为文件表单字段。两个上传路由的业务请求需要 multipart POST。`OPTIONS` 是预检请求，返回 `204`，不会执行操作。
 
-`app` 是 application（应用）的名称。创建子服务时，完整 `Config` JSON 中也使用 `app` 字段。
+`app` 是 Web 应用程序（web application）的名称，定义见[术语](TD.md#术语)。创建子服务时，完整 `Config` JSON 中也使用 `app` 字段。
 
 ## Administrator
 
