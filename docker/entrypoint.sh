@@ -1,9 +1,9 @@
 #!/bin/bash
-# XSpawner administrator cluster container entrypoint.
+# XSpawner root-service cluster container entrypoint.
 #
-# 一个容器 = 一个 administrator 服务集群。本脚本：
+# 一个容器 = 一个根服务集群。本脚本：
 #   1. 安装可选的 XSPAWNER_LIBS；
-#   2. 生成根 administrator 的 systemd unit；
+#   2. 生成根服务的 systemd unit；
 #   3. 把集群级环境写入 systemd DefaultEnvironment，供子服务继承；
 #   4. exec systemd，使 PID 1 为 systemd。
 set -euo pipefail
@@ -34,7 +34,7 @@ if [ -n "${XSPAWNER_LIBS:-}" ]; then
     set +f
 fi
 
-# ── 生成 administrator 启动脚本（避免手写 systemd 转义）───────────────────
+# ── 生成根服务启动脚本（避免手写 systemd 转义）─────────────────────────────
 args=(
     --id "${XSPAWNER_ID}"
     --app "${XSPAWNER_APP}"
@@ -58,7 +58,7 @@ args=(
 } > /opt/xspawner/start-unit.sh
 chmod +x /opt/xspawner/start-unit.sh
 
-# ── administrator systemd units ────────────────────────────────────────────
+# ── root service systemd units ───────────────────────────────────────────────
 # 根服务和子服务统一使用 <cluster>-<id>。
 UNIT_NAME="${XSPAWNER_CLUSTER}-${XSPAWNER_ID}"
 cat > "/etc/systemd/system/${UNIT_NAME}.socket" <<EOF
@@ -132,7 +132,7 @@ for unit in \
 done
 
 # ── 让所有 systemd 子服务继承集群级运行参数 ───────────────────────────────
-# 子 administrator 和普通服务都需要这些集群级参数；路径/数字/布尔值不含空格，
+# 各级子服务都需要这些集群级参数；路径/数字/布尔值不含空格，
 # 因此可以直接写入 DefaultEnvironment。
 {
     echo '[Manager]'

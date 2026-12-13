@@ -30,7 +30,7 @@ XSpawner is suitable for the following scenarios:
 
 ## Docker Deployment
 
-XSpawner is intended for LAN deployments. The repository includes one generic Dockerfile for **administrator service clusters**. A cluster is one root administrator plus all services it manages, and runs in a single container. The image is built once and reused by every cluster; the domain/IP, ports and cluster id are passed as runtime environment variables. Docker Compose is not required.
+XSpawner is intended for LAN deployments. The repository includes one generic Dockerfile for **root-service clusters**. A cluster is one root service plus the multi-level child services it manages, and runs in a single container. Child services, including leaf services, inherit `Manager`; a leaf service simply does not register child services. The image is built once and reused by every cluster; the domain/IP, ports and cluster id are passed as runtime environment variables. Docker Compose is not required.
 
 The default build uses Ubuntu 20.04 and Python 3.8. Set `UBUNTU_VERSION=24.04` to build with Ubuntu 24.04 and Python 3.12.
 
@@ -47,7 +47,7 @@ chmod +x deploy/*.sh
 
 Cluster names match `[a-z0-9_]+`. Open `http://192.168.1.10:8000/` on the LAN, using your deployment host's IP address or LAN hostname.
 
-The built-in `Administrator` class is the default root service. It serves the management UI at `/` and proxies requests to registered services at any depth in the cluster at `/proxy/<child-id>/` on the same port. Child services listen on separate loopback ports. The proxy supports HTTP, SSE, and WebSocket. [HTTP routes](xspawner/docs/PATH.md)
+The built-in `administrator` app (the `Administrator` class) is the default root service. It serves the management UI at `/` and proxies requests to registered child services at any depth in the cluster at `/proxy/<child-id>/` on the same port. Child services listen on separate loopback ports. The proxy supports HTTP, SSE, and WebSocket. [HTTP routes](xspawner/docs/PATH.md)
 
 Build and publish the image with the project version as its tag by passing a repository to the build script:
 

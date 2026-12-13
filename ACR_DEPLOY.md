@@ -2,7 +2,7 @@
 
 本文从阿里云 `lepli/xspawner` 拉取应用镜像，并标记为本地 `xspawner:latest`。如果要自行构建应用镜像，参见 [源码部署指南](SRC_DEPLOY.md)。
 
-本指南适用于 Linux 服务器上的首次部署。示例集群名为 `default`，administrator 管理入口为服务器上的 `http://127.0.0.1:8000/`。除本地电脑的 SSH 命令外，其余命令按顺序在同一个服务器 Bash 会话中执行。
+本指南适用于 Linux 服务器上的首次部署。示例集群名为 `default`，根服务管理入口为服务器上的 `http://127.0.0.1:8000/`。除本地电脑的 SSH 命令外，其余命令按顺序在同一个服务器 Bash 会话中执行。
 
 ## 1. 准备服务器
 
@@ -14,7 +14,7 @@ ssh user@server
 
 - 安装并启动 Docker Engine 20.10 或更高版本。当前登录用户需要有权执行 Docker 命令。
 - 准备 `curl`、CA 证书和 `ss`。Ubuntu 上缺少这些工具时，可运行 `sudo apt-get update` 和 `sudo apt-get install -y curl ca-certificates iproute2`。
-- 使用支持 Docker `host` 网络、特权容器和宿主 cgroup 命名空间的 Linux 主机。一个集群运行在一个容器内，由容器内的 systemd 管理 administrator 和子服务。
+- 使用支持 Docker `host` 网络、特权容器和宿主 cgroup 命名空间的 Linux 主机。一个集群运行在一个容器内，由容器内的 systemd 管理根服务和各级子服务。
 
 ```bash
 docker version
@@ -60,9 +60,9 @@ docker run --rm --network none --entrypoint /opt/venv/bin/python xspawner:latest
 
 在阿里云 VPC 内使用内网地址时，请确认服务器能访问该仓库实例，再将 `REGISTRY` 改为分配的 VPC 域名，并重新生成 `REMOTE_IMAGE`。地址示例见 [阿里云镜像仓库说明](xspawner/docs/ACR.md)。
 
-## 3. 启动 administrator 集群
+## 3. 启动根服务集群
 
-使用本地镜像 `xspawner:latest` 启动 `default` 集群。镜像默认由内置 `Administrator` 担任根服务。管理入口为 `http://127.0.0.1:8000/`，根服务已登记的子服务通过同一端口的 `/proxy/<id>/` 访问。[HTTP 路由参考](xspawner/docs/PATH.md)
+使用本地镜像 `xspawner:latest` 启动 `default` 集群。镜像默认由内置根服务应用程序 `administrator`（`Administrator` 类）担任根服务。管理入口为 `http://127.0.0.1:8000/`，根服务已登记的子服务通过同一端口的 `/proxy/<id>/` 访问。[HTTP 路由参考](xspawner/docs/PATH.md)
 
 下方命令适用于使用 `/opt/xspawner/user-apps` 的新版镜像。更新现有集群时可用 `deploy/cluster.sh` 自动选择挂载路径并沿用已有应用卷。[Docker 持久化说明](DOCKER.md#8-持久化与备份)
 

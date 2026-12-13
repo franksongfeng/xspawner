@@ -2,7 +2,7 @@
 
 本文从 GitHub 获取源码，在服务器上构建 `xspawner:latest`。如果要直接拉取应用镜像，参见 [阿里云镜像部署指南](ACR_DEPLOY.md)。
 
-本指南适用于 Linux 服务器上的首次部署。示例集群名为 `default`，administrator 管理入口为服务器上的 `http://127.0.0.1:8000/`。除本地电脑的 SSH 命令外，其余命令按顺序在同一个服务器 Bash 会话中执行。
+本指南适用于 Linux 服务器上的首次部署。示例集群名为 `default`，根服务管理入口为服务器上的 `http://127.0.0.1:8000/`。除本地电脑的 SSH 命令外，其余命令按顺序在同一个服务器 Bash 会话中执行。
 
 ## 1. 准备服务器
 
@@ -14,7 +14,7 @@ ssh user@server
 
 - 安装并启动 Docker Engine 20.10 或更高版本。当前登录用户需要有权执行 Docker 命令。
 - 准备 `curl`、CA 证书和 `ss`。Ubuntu 上缺少这些工具时，可运行 `sudo apt-get update` 和 `sudo apt-get install -y curl ca-certificates iproute2`。
-- 使用支持 Docker `host` 网络、特权容器和宿主 cgroup 命名空间的 Linux 主机。一个集群运行在一个容器内，由容器内的 systemd 管理 administrator 和子服务。
+- 使用支持 Docker `host` 网络、特权容器和宿主 cgroup 命名空间的 Linux 主机。一个集群运行在一个容器内，由容器内的 systemd 管理根服务和各级子服务。
 
 ```bash
 docker version
@@ -77,9 +77,9 @@ UBUNTU_VERSION="$UBUNTU_VERSION" XSPAWNER_IMAGE=xspawner:latest XSPAWNER_PUSH=fa
 
 基础镜像仓库和 APT、PyPI 软件源是不同的下载入口。基础镜像拉取成功后，如果构建仍在 `apt-get` 或 `pip` 步骤报错，请分别检查服务器到对应软件源的 DNS、代理和网络连通性。若服务器是 ARM，请使用与其架构匹配的 Ubuntu 基础镜像和软件源。
 
-## 4. 启动 administrator 集群
+## 4. 启动根服务集群
 
-使用本地镜像 `xspawner:latest` 启动 `default` 集群。`cluster.sh` 使用内置 `Administrator` 作为根服务。管理入口为 `http://127.0.0.1:8000/`，根服务已登记的子服务通过同一端口的 `/proxy/<id>/` 访问。[HTTP 路由参考](xspawner/docs/PATH.md)
+使用本地镜像 `xspawner:latest` 启动 `default` 集群。`cluster.sh` 使用内置根服务应用程序 `administrator`（`Administrator` 类）作为根服务。管理入口为 `http://127.0.0.1:8000/`，根服务已登记的子服务通过同一端口的 `/proxy/<id>/` 访问。[HTTP 路由参考](xspawner/docs/PATH.md)
 
 ```bash
 CLUSTER=default

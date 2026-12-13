@@ -1,6 +1,6 @@
 # HTTP 路由参考
 
-`Administrator` 是核心模块 `xspawner.administrator` 提供的默认根服务类。它继承 `Manager`，后者继承 `Worker`。`Worker` 和 `Manager` 是基类，服务实例由具体子类创建。下表按实现类列出项目内置路由。应用可以注册额外的 API 和页面，已加载应用的路由会在实例启动时挂载。
+内置根服务应用程序 `administrator` 的类是 `Administrator`，由核心模块 `xspawner.administrator` 提供。它继承 `Manager`，后者继承 `Worker`。`Worker` 和 `Manager` 是基类，服务实例由具体子类创建。下表按实现类列出项目内置路由。应用可以注册额外的 API 和页面，已加载应用的路由会在实例启动时挂载。
 
 根服务的入口为 `<scheme>://<host>:<port>/`。根服务启用 TLS 并成功加载证书和私钥时使用 `https`，默认使用 `http`。对子服务发起外部请求时，将下表中的 path 接在根服务地址的 `/proxy/<id>` 后。
 

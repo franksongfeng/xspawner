@@ -32,14 +32,14 @@ XSpawner 适合以下场景：
 
 XSpawner 的项目结构清晰，采用模块化设计：
 
-- **核心模块**（`xspawner.py`、`service.py`、`store.py`、`constants.py`）位于主包根目录。
-- **用户应用**位于核心包之外。应用可以继承 `Manager` 并包含自己的测试和静态资源。`Config.app` 记录 Web 应用程序名（内置或外部），命令行通过 `--app` 选择 Web 应用程序。
+- **核心模块**（`administrator.py`、`xspawner.py`、`service.py`、`store.py`、`constants.py`）位于主包根目录。
+- **用户应用**位于核心包之外。用户应用可以继承 `Manager`，并包含自己的测试和静态资源。`Config.app` 记录 Web 应用程序名（内置或外部），命令行通过 `--app` 选择 Web 应用程序。
 - **示例代码**（`demo/`）覆盖多种使用场景，便于快速上手。
 - **部署脚本**（`deploy/*.sh`）负责容器集群的构建、镜像推送与拉取、部署、备份和删除。操作方式见 [容器部署指南](DOCKER.md)。
 
 应用的 `static/` 子目录会通过 `GET /static/<path>` 暴露。例如，`apps/foo/static/logo.png` 对应 `/static/logo.png`。通过根服务的内置代理访问时，路径为 `/proxy/<child-id>/static/<path>`。页面里请使用相对路径（如 `static/logo.png`）。该目录公开可读，不要放密钥等敏感文件。
 
-内置 `Administrator` 是默认根服务类。它提供管理页面，并通过根服务入口下的 `/proxy/<child-id>/` 转发到已登记的子服务。内置代理支持 HTTP、SSE 和 WebSocket。访问子服务首页时使用末尾斜杠，便于浏览器正确解析相对路径。[HTTP 路由参考](xspawner/docs/PATH.md)
+内置根服务应用程序 `administrator`（`Administrator` 类）默认作为根服务运行。它提供管理页面，并通过根服务入口下的 `/proxy/<child-id>/` 转发到已登记的子服务。根服务下辖多级子服务：子服务的类继承 `Manager`，可以继续管理子服务；叶子服务也是 `Manager` 子类，只是不登记子服务。内置代理支持 HTTP、SSE 和 WebSocket。访问子服务首页时使用末尾斜杠，便于浏览器正确解析相对路径。[HTTP 路由参考](xspawner/docs/PATH.md)
 
 主程序包内部按功能划分了多个子目录和模块。
 
@@ -51,8 +51,9 @@ XSpawner 的项目结构清晰，采用模块化设计：
 | `__init__.py`    | 文件 | 包初始化文件               |
 | `__main__.py`    | 文件 | `python -m xspawner` 的服务进程入口 |
 | `__version__.py` | 文件 | 版本信息文件               |
+| `administrator.py` | 文件 | 内置根服务应用程序 `administrator` 的实现类 |
 | `constants.py`   | 文件 | 公共常量定义文件           |
-| `store.py`         | 文件 | SQL应用接口和对象关系映射文件 |
+| `store.py`       | 文件 | SQL 应用接口和对象关系映射文件 |
 | `service.py`     | 文件 | 生成 systemd 单元并管理服务和 socket 的内部模块 |
 | `xspawner.py`    | 文件 | Web 请求处理、应用编程接口和应用基类 |
 

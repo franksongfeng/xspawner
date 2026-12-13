@@ -2,17 +2,18 @@
 
 ## 1. 架构
 
-容器边界是 **administrator 服务集群**：
+容器边界是 **根服务集群**（默认根服务应用程序为 `administrator`）：
 
 ```
 宿主机
 ├── xspawner-default-admin             default 集群
-│   └── 根 administrator + 全部普通服务 / 子 administrator
+│   └── 根服务 + 多级子服务
 └── ...
 ```
 
-- **一个集群 = 一个容器**。根 administrator 和它管理的所有服务都在同一个容器内，由容器里的 systemd 管理。根 administrator 对子服务采取“静态停止绑定 + 运行时启动编排”的管理方式。
-- **默认根服务类**是内置的 `Administrator`，默认实例 ID 为 `admin`。根 Administrator 在同一端口提供管理页面和 `/proxy/<id>/`，并在配置证书时终止 TLS。[HTTP 路由参考](xspawner/docs/PATH.md)
+- **一个集群 = 一个容器**。根服务和它管理的所有子服务都在同一个容器内，由容器里的 systemd 管理。根服务对子服务采取“静态停止绑定 + 运行时启动编排”的管理方式。
+- **服务树**：根服务下辖多级子服务。子服务的类继承 `Manager`，可以继续管理自己的子服务；叶子服务不登记子服务。
+- **默认根服务应用程序**是内置的 `administrator`（`Administrator` 类），默认实例 ID 为 `admin`。根服务在同一端口提供管理页面和 `/proxy/<id>/`，并在配置证书时终止 TLS。[HTTP 路由参考](xspawner/docs/PATH.md)
 - **同一镜像可供多个集群使用**。域名、集群名、根服务名和端口在 `docker run` 时通过环境变量传入。
 - 全部用 `docker build` / `docker run` 完成，不使用 Docker Compose。
 - 基础系统默认是 **Ubuntu 20.04 / Python 3.8**，也可构建 **Ubuntu 24.04 / Python 3.12** 镜像。
@@ -26,7 +27,7 @@
 |---|---|
 | `Dockerfile` | 所有集群共用的通用镜像 |
 | `docker/install-deps.py` | 从 `pyproject.toml` 安装运行时 Python 依赖 |
-| `docker/entrypoint.sh` | 生成 administrator 的 systemd unit，设置集群级环境，最后 `exec systemd` |
+| `docker/entrypoint.sh` | 生成根服务的 systemd unit，设置集群级环境，最后 `exec systemd` |
 | **`deploy/build.sh`** | 本地构建默认使用 `xspawner:latest`；指定仓库时按项目版本构建并推送 |
 | **`deploy/push.sh`** | 把本地镜像推送到指定镜像仓库（多标签、`--all-tags`、自动登录） |
 | **`deploy/pull.sh`** | 从镜像仓库拉取镜像，默认重命名为 `xspawner:latest`，支持按摘要拉取 |
@@ -318,7 +319,7 @@ sudo systemctl restart docker
 ./deploy/cluster.sh cluster2 192.168.1.10 9000
 ```
 
-根 Administrator 的默认实例 ID 是 `admin`，可以用 `XSPAWNER_ID` 覆盖。两个集群分别使用 `http://192.168.1.10:8000/` 和 `http://192.168.1.10:9000/`。
+根服务的默认实例 ID 是 `admin`，可以用 `XSPAWNER_ID` 覆盖。两个集群分别使用 `http://192.168.1.10:8000/` 和 `http://192.168.1.10:9000/`。
 
 | 资源 | 命名 |
 |---|---|
@@ -351,7 +352,7 @@ XSPAWNER_KEYFILE=/srv/xspawner/tls/privkey.pem \
     ./deploy/cluster.sh default xspawner.lan 8000
 ```
 
-根 Administrator 终止 TLS。客户端通过 `<scheme>://<host>:<port>/` 访问根服务，通过 `<scheme>://<host>:<port>/proxy/<id>` 访问子服务。`<host>` 可以是域名或 IP。启用 TLS 时，证书须覆盖客户端使用的域名或 IP，两种入口均使用 HTTPS。根服务到子服务的 HTTP、SSE 和 WebSocket 连接均使用回环接口。直接用 `docker run` 部署时，自行挂载文件并把这两个环境变量设为容器内路径。
+根服务终止 TLS。客户端通过 `<scheme>://<host>:<port>/` 访问根服务，通过 `<scheme>://<host>:<port>/proxy/<id>` 访问子服务。`<host>` 可以是域名或 IP。启用 TLS 时，证书须覆盖客户端使用的域名或 IP，两种入口均使用 HTTPS。根服务到子服务的 HTTP、SSE 和 WebSocket 连接均使用回环接口。直接用 `docker run` 部署时，自行挂载文件并把这两个环境变量设为容器内路径。
 
 ## 7. 环境变量
 
@@ -360,10 +361,10 @@ XSPAWNER_KEYFILE=/srv/xspawner/tls/privkey.pem \
 | 变量 | 默认值 | 说明 |
 |---|---|---|
 | `XSPAWNER_CLUSTER` | `default` | 集群标识，匹配 `[a-z0-9_]+`，用于容器、卷、数据库和日志命名。使用 `cluster.sh` 时由第一个位置参数指定 |
-| `XSPAWNER_ID` | `admin` | 根 administrator 实例标识 |
-| `XSPAWNER_APP` | `administrator` | 根服务使用的 Web 应用程序；`administrator` 表示内置核心应用。使用 `cluster.sh` 时传入 `administrator` |
+| `XSPAWNER_ID` | `admin` | 根服务实例标识 |
+| `XSPAWNER_APP` | `administrator` | 根服务使用的 Web 应用程序；`administrator` 是内置根服务应用程序（`Administrator` 类）。使用 `cluster.sh` 时传入 `administrator` |
 | `XSPAWNER_HOST` | `127.0.0.1` | 对外域名或 IP |
-| `XSPAWNER_PORT` | `8000` | 根 administrator 监听端口 |
+| `XSPAWNER_PORT` | `8000` | 根服务监听端口 |
 | `XSPAWNER_ACCESS` | `0.0.0.0` | 服务监听地址 |
 | `XSPAWNER_SSL` | `false` | 在根服务启用 TLS，须同时提供证书和私钥 |
 | `XSPAWNER_LOG` | `false` | 是否启用日志。`cluster.sh` 默认传入 `true` |
@@ -371,7 +372,7 @@ XSPAWNER_KEYFILE=/srv/xspawner/tls/privkey.pem \
 | `XSPAWNER_DATA_DIR` | `/data` | 数据库、日志、备份所在目录 |
 | `XSPAWNER_APP_DIR` | `/opt/xspawner/user-apps` | 用户应用目录 |
 | `XSPAWNER_LIBS` | 空 | 启动时额外安装的 pip 包，逗号分隔 |
-| `XSPAWNER_ADDITIONAL` | 空 | 原样传给根 administrator 的附加字符串 |
+| `XSPAWNER_ADDITIONAL` | 空 | 原样传给根服务的附加字符串 |
 | `XSPAWNER_PARENT` | 空 | 直接用 `docker run` 启动时可指定上级实例 ID |
 | `XSPAWNER_CERTFILE` / `XSPAWNER_KEYFILE` | 空 | 根服务的证书和私钥。使用 `cluster.sh` 时填写宿主机绝对路径，使用 `docker run` 时填写挂载后的容器内路径 |
 
@@ -413,7 +414,7 @@ SQLite 数据库和日志分别位于 `/data/<cluster>.db` 和 `/data/<cluster>.
 
 同一集群的服务实例共享数据库文件，各自使用 `t_<服务 ID>` 状态表。子服务配置以 UUID 为主键保存在 `Children` 分组。启动接口和 `/proxy/<child-id>/` 路由使用配置里的逻辑服务 ID。字段和接口见 [Store 技术文档](xspawner/docs/TD.md#store)。
 
-内置 `Administrator` 由核心模块 `xspawner.administrator` 提供，随镜像更新。用户应用从外部应用目录加载，文件保存在应用卷中。`cluster.sh` 根据镜像的 `XSPAWNER_APP_DIR` 确定挂载路径。手动运行镜像时，请把应用卷或 bind mount 目录挂到 `/opt/xspawner/user-apps`。
+内置根服务应用程序 `administrator`（`Administrator` 类）由核心模块 `xspawner.administrator` 提供，随镜像更新。用户应用从外部应用目录加载，文件保存在应用卷中。`cluster.sh` 根据镜像的 `XSPAWNER_APP_DIR` 确定挂载路径。手动运行镜像时，请把应用卷或 bind mount 目录挂到 `/opt/xspawner/user-apps`。
 
 容器启动时从 SQLite 读取各层子服务的登记，重建并启用 systemd service 和 socket 单元。重建容器时，沿用原集群名、根服务 ID、数据卷和应用卷，含 `app` 字段的登记会自动恢复。旧格式登记不迁移，也不参与恢复，需要重新登记子服务。
 
@@ -494,7 +495,7 @@ curl -sS -X POST -H 'Content-Type: application/json' \
 
 - **管理入口**：管理页面和 API 没有内置身份认证，`/debug` 支持执行 Python。只允许可信设备访问根服务端口。
 - **systemd 需要特权**：容器以 `--privileged --cgroupns=host` 运行，systemd 才能作为 PID 1 管理 unit，等价于宿主机 root。只运行可信应用和代码。
-- **不再挂载 Docker socket**：集群内的 administrator 子服务也是同一个容器里的 systemd 服务，不再需要 Docker CLI 或 `/var/run/docker.sock`。
+- **不再挂载 Docker socket**：集群内的子服务也是同一个容器里的 systemd 服务，不再需要 Docker CLI 或 `/var/run/docker.sock`。
 - **仓库凭据**：`push.sh` / `pull.sh` 只从环境变量或密码文件读取凭据，不写命令行；`docker login` 会把凭据以 base64 存进 `~/.docker/config.json`，共用机器上建议配置 credential helper，或用完执行 `docker logout <registry>`。
 - **host 网络**：所有集群共享宿主机网络，root 端口和普通服务端口都必须人工规划，不能冲突。
 - **Python 3.8 已 EOL**：Ubuntu 20.04 镜像固定了 Python 3.8 可用的依赖版本。新部署可选 Ubuntu 24.04 / Python 3.12。
