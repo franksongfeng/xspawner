@@ -1,70 +1,27 @@
-# 从阿里云镜像仓库部署 XSpawner 集群
+# 从 ACR 部署 XSpawner 集群
 
-本文从阿里云 `lepli/xspawner` 拉取应用镜像，并标记为本地 `xspawner:latest`。如果要自行构建应用镜像，参见 [源码部署指南](SRC_DEPLOY.md)。
+本指南在 Linux 服务器上从阿里云 `lepli/xspawner` 拉取已发布镜像并首次部署。服务器需要可用的 Docker Engine 20.10+、`curl`、空闲的 TCP `8000` 端口，以及 ACR 拉取权限。以下命令在服务器的同一个 Bash 会话中执行。[手动发布镜像](ACR_PUSH.md) · [从源码部署](SRC_DEPLOY.md)
 
-本指南适用于 Linux 服务器上的首次部署。示例集群名为 `default`，根服务管理入口为服务器上的 `http://127.0.0.1:8000/`。除本地电脑的 SSH 命令外，其余命令按顺序在同一个服务器 Bash 会话中执行。
+## 1. 登录并拉取镜像
 
-## 1. 准备服务器
-
-从本地电脑登录服务器，将 `user@server` 换成实际的 SSH 登录地址。
+`VERSION` 填写实际已发布的版本标签。示例使用 `0.8.12`。
 
 ```bash
-ssh user@server
-```
-
-- 安装并启动 Docker Engine 20.10 或更高版本。当前登录用户需要有权执行 Docker 命令。
-- 准备 `curl`、CA 证书和 `ss`。Ubuntu 上缺少这些工具时，可运行 `sudo apt-get update` 和 `sudo apt-get install -y curl ca-certificates iproute2`。
-- 使用支持 Docker `host` 网络、特权容器和宿主 cgroup 命名空间的 Linux 主机。一个集群运行在一个容器内，由容器内的 systemd 管理根服务和各级子服务。
-
-```bash
-docker version
-docker info --format '服务器架构 {{.Architecture}}'
-ss -lnt 'sport = :8000'
-```
-
-`docker version` 应同时显示客户端和服务端信息。选择一个空闲端口，并在启动、验证和 SSH 隧道命令中使用同一个服务器端口。本指南使用 `8000`。
-
-## 2. 从阿里云拉取镜像
-
-仓库主机为 `crpi-m4bj6bz4tut6oeyx.cn-hangzhou.personal.cr.aliyuncs.com`，命名空间和仓库为 `lepli/xspawner`。使用有拉取权限的 ACR 账户登录。Docker 会提示输入仓库凭据。
-
-```bash
+VERSION=0.8.12
 REGISTRY=crpi-m4bj6bz4tut6oeyx.cn-hangzhou.personal.cr.aliyuncs.com
-LOCAL_IMAGE=xspawner:latest
+REMOTE_IMAGE="$REGISTRY/lepli/xspawner:$VERSION"
 
 read -r -p 'ACR 用户名: ' ACR_USER
 docker login --username "$ACR_USER" "$REGISTRY"
+docker pull "$REMOTE_IMAGE"
+docker image inspect "$REMOTE_IMAGE" --format '{{.Os}}/{{.Architecture}} {{json .RepoDigests}}'
 ```
 
-输入要部署的已发布版本标签。拉取后统一添加本地标签 `xspawner:latest`。
+核对镜像架构与服务器匹配，镜像摘要与发布时记录的一致。使用 ACR VPC 内网地址时，将 `REGISTRY` 换成实例提供的内网域名。[ACR 仓库说明](xspawner/docs/ACR.md)
 
-```bash
-read -r -p 'ACR 镜像版本标签: ' REMOTE_TAG
-REMOTE_IMAGE="$REGISTRY/lepli/xspawner:$REMOTE_TAG"
-docker pull "$REMOTE_IMAGE" && docker tag "$REMOTE_IMAGE" "$LOCAL_IMAGE"
-```
+## 2. 启动集群
 
-拉取和标记成功后，可以记录阿里云镜像的仓库摘要。
-
-```bash
-docker image inspect "$REMOTE_IMAGE" --format '{{json .RepoDigests}}'
-```
-
-启动前先检查本地镜像的平台和应用版本。版本检查使用的临时容器会在命令结束后自动删除。
-
-```bash
-docker image inspect xspawner:latest --format '{{.Id}} {{.Os}}/{{.Architecture}}'
-docker run --rm --network none --entrypoint /opt/venv/bin/python xspawner:latest \
-    -c 'from xspawner import __version__; print(__version__)'
-```
-
-在阿里云 VPC 内使用内网地址时，请确认服务器能访问该仓库实例，再将 `REGISTRY` 改为分配的 VPC 域名，并重新生成 `REMOTE_IMAGE`。地址示例见 [阿里云镜像仓库说明](xspawner/docs/ACR.md)。
-
-## 3. 启动根服务集群
-
-使用本地镜像 `xspawner:latest` 启动 `default` 集群。镜像默认由内置根服务应用程序 `administrator`（`Administrator` 类）担任根服务。管理入口为 `http://127.0.0.1:8000/`，根服务已登记的子服务通过同一端口的 `/proxy/<id>/` 访问。[HTTP 路由参考](xspawner/docs/PATH.md)
-
-下方命令适用于使用 `/opt/xspawner/user-apps` 的新版镜像。更新现有集群时可用 `deploy/cluster.sh` 自动选择挂载路径并沿用已有应用卷。[Docker 持久化说明](DOCKER.md#8-持久化与备份)
+直接使用拉取的版本标签启动容器。示例集群为 `default`，根服务监听回环地址。
 
 ```bash
 CLUSTER=default
@@ -74,39 +31,28 @@ CONTAINER="xspawner-${CLUSTER}-admin"
 docker run -d --name "$CONTAINER" \
     --label xspawner.managed=true --label "xspawner.cluster=$CLUSTER" --label xspawner.role=root \
     --network host --privileged --cgroupns=host \
-    --stop-signal SIGRTMIN+3 --stop-timeout 30 --restart unless-stopped \
+    --stop-timeout 30 --restart unless-stopped \
     --tmpfs /run --tmpfs /run/lock --tmpfs /tmp \
     -e "XSPAWNER_CLUSTER=$CLUSTER" -e "XSPAWNER_PORT=$PORT" \
     -e XSPAWNER_HOST=127.0.0.1 -e XSPAWNER_ACCESS=127.0.0.1 -e XSPAWNER_LOG=true \
     -v "xspawner-${CLUSTER}-data:/data" \
     -v "xspawner-${CLUSTER}-apps:/opt/xspawner/user-apps" \
-    xspawner:latest
+    "$REMOTE_IMAGE"
 ```
 
-数据保存在 `xspawner-<集群名>-data` 卷，应用保存在 `xspawner-<集群名>-apps` 卷。
+## 3. 验证并访问
 
-## 4. 验证和访问
-
-在服务器上确认容器状态为 `running`，管理入口返回 `HTTP 200`。
+在服务器上验证管理首页返回 `HTTP 200`。
 
 ```bash
-docker inspect "$CONTAINER" --format '{{.State.Status}} {{.Config.Image}}'
 curl -fsS --noproxy '*' --retry 10 --retry-connrefused --max-time 5 \
     -o /dev/null -w 'HTTP %{http_code}\n' "http://127.0.0.1:$PORT/"
 ```
 
-在本地电脑另开终端建立 SSH 隧道，保持连接后访问 `http://127.0.0.1:8000/`。将 `user@server` 替换为服务器的登录地址。
+从本地电脑建立 SSH 隧道，然后打开 [http://127.0.0.1:8000/](http://127.0.0.1:8000/)。将 `user@server` 换成实际登录地址。
 
 ```bash
 ssh -N -L 127.0.0.1:8000:127.0.0.1:8000 user@server
 ```
 
-这里将根服务绑定到回环地址，经 SSH 隧道访问。若要让局域网客户端直连，启动时将 `XSPAWNER_ACCESS` 设为 `0.0.0.0`，并把 `XSPAWNER_HOST` 设为客户端使用的局域网 IP 或主机名。子服务通过同一入口的 `/proxy/<id>/` 访问。HTTPS 配置见 [Docker 部署说明](DOCKER.md#6-局域网访问)。
-
-## 5. 排查启动问题
-
-```bash
-docker logs --tail 100 "$CONTAINER"
-docker exec "$CONTAINER" journalctl -u "${CLUSTER}-admin.service" -n 100 --no-pager
-ss -lnt "sport = :$PORT"
-```
+局域网直连和 TLS 配置见 [局域网访问](DOCKER.md#6-局域网访问)。更新集群、保留卷和查看日志见 [容器运维](DOCKER.md#9-运维)。
