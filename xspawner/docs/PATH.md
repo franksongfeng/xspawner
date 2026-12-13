@@ -16,7 +16,7 @@
 
 ## 根服务代理
 
-默认部署由根 `Administrator` 提供代理。代理路由由根服务角色决定，`Administrator` 作为子服务运行时仍提供管理页面。
+只有作为根服务运行的 `Manager` 子类提供内置代理，默认是 `Administrator`。`Administrator` 作为子服务运行时仍提供管理页面。
 
 | Path | HTTP 方法 | 用途 |
 | --- | --- | --- |

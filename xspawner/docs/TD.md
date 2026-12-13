@@ -20,6 +20,9 @@ classDiagram
     }
 
     class Manager {
+        getChildConfig
+        getChildConfigs
+        getPort
         _start_child
         _upgrade_child
         _stop_child
@@ -48,8 +51,8 @@ classDiagram
 ```
 
 - **Workerable** 定义应用或服务的基础接口。
-- **Worker** 实现 Web 请求调度。
-- **Manager** 提供子服务和插件管理 API。
+- **Worker** 实现 Web 请求调度和通用 Store 接口。
+- **Manager** 提供子服务配置查询、端口查询和插件管理 API。
 - **Administrator** 是 `administrator` 插件提供的默认根服务类，负责子服务管理。它作为根服务运行时，还通过 `/proxy/<id>/` 代理已登记的子服务。[HTTP 路由参考](PATH.md)
 
 `Worker` 和 `Manager` 是基类。服务实例由 `Administrator` 等具体子类创建。
@@ -79,7 +82,7 @@ flowchart TD
 
 ### 子服务代理
 
-`Worker.__init__` 只为根服务注册 `/proxy/<child-id>/` 及其子路径。代理通过 `getPort(id)` 从当前服务的 `Children` 分组逐层查找登记记录，优先匹配较近的层，未找到时返回 `None`。SQLite 中已查到的端口按进程缓存，登记变更后重新查找。代理使用查到的端口，通过 HTTP 或 WebSocket 连接本机 `127.0.0.1`。
+只有作为根服务运行的 `Manager` 子类可以使用 `ProxyHandler`，默认路由为 `/proxy/<child-id>/` 及其子路径。代理通过 `Manager.getPort(id)` 从当前服务的 `Children` 分组逐层查找登记记录，优先匹配较近的层，未找到时返回 `None`。SQLite 中已查到的端口按进程缓存，登记变更后重新查找。代理使用查到的端口，通过 HTTP 或 WebSocket 连接本机 `127.0.0.1`。
 
 同一集群的根服务和子服务运行在同一台主机，各用一个监听端口。根服务的 `getAddr()` 返回其局域网地址，例如 `http://192.168.1.10:8000`。子服务通过同一主机名和根服务端口访问，例如 `http://192.168.1.10:8000/proxy/demo/`。如果 `demo` 监听 `9001`，代理连接 `127.0.0.1:9001`。
 
@@ -113,7 +116,7 @@ flowchart TD
 
 `Worker` 通过 `self._store` 引用 `Store` 模型类，并提供同名的异步实例方法。`Manager` 继承这个引用和这些方法。插件可调用 `await self.getValues(agg)` 或 `await self.addValue(id, value, agg=agg)` 指定分组，通过 `await self.getAggs()` 枚举分组，通过 `await self.checkId(id)` 检查主键是否存在。
 
-父服务用 `await self.addValue(str(uuid.uuid4()), child_config, "Children")` 登记子服务，其中 `child_config` 是配置字典，逻辑服务 ID 保存在 `child_config["id"]`。用 `await self.getValues(agg="Children")` 获取 `{UUID 字符串: 配置字典}`。按逻辑 ID 访问时，可用 `await self.getChildConfig(child_id)` 或 `await self.getChildConfigs()`，后者返回以逻辑服务 ID 为键的字典。
+父服务用 `await self.addValue(str(uuid.uuid4()), child_config, "Children")` 登记子服务，其中 `child_config` 是配置字典，逻辑服务 ID 保存在 `child_config["id"]`。用 `await self.getValues(agg="Children")` 获取 `{UUID 字符串: 配置字典}`。`Manager` 提供子服务配置查询，可用 `await self.getChildConfig(child_id)` 或 `await self.getChildConfigs()`，前者按逻辑服务 ID 查找单条记录，后者返回以逻辑服务 ID 为键的字典。
 
 ### 启停管理
 

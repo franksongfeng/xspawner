@@ -11,7 +11,7 @@ from tornado.web import RequestHandler
 from tornado.websocket import WebSocketHandler, websocket_connect
 
 from xspawner.tests.test_validation import _make_config
-from xspawner.xspawner import Worker
+from xspawner.xspawner import Manager, ProxyHandler, Worker
 
 
 COOKIES = [
@@ -71,6 +71,14 @@ class ProxyTestWorker(Worker):
     pass
 
 
+class ProxyTestManager(Manager):
+    pass
+
+
+class DerivedProxyTestManager(ProxyTestManager):
+    pass
+
+
 class ProxyTests(AsyncHTTPTestCase):
     def get_app(self):
         self.continue_stream = Event()
@@ -79,7 +87,7 @@ class ProxyTests(AsyncHTTPTestCase):
         with mock.patch("xspawner.xspawner.Log"), \
                 mock.patch("xspawner.xspawner.set_store_logger"), \
                 mock.patch("xspawner.xspawner.tornado.httpserver.HTTPServer") as server:
-            self.worker = ProxyTestWorker(_make_config())
+            self.manager = DerivedProxyTestManager(config=_make_config())
         app = server.call_args.args[0]
         app.add_handlers(r".*", [
             (r"/upstream", Upstream),
@@ -95,12 +103,9 @@ class ProxyTests(AsyncHTTPTestCase):
         super().setUp()
         config = _make_config(id="child", parent="admin", port=self.get_http_port())
         self.child_config = config._asdict()
-        self.worker.getValues = mock.AsyncMock(return_value={
+        self.manager.getValues = mock.AsyncMock(return_value={
             "57a809ad-e3ff-4ec2-95c8-c79c18156043": self.child_config,
         })
-        patcher = mock.patch.object(Worker, "getInstance", return_value=self.worker)
-        patcher.start()
-        self.addCleanup(patcher.stop)
 
     def test_empty_request_bodies(self):
         for method in ("POST", "PUT", "PATCH"):
@@ -247,14 +252,30 @@ class ProxyTests(AsyncHTTPTestCase):
         self.assertEqual(await self.socket_closed.get(), (4002, "client closed"))
 
 
-class ChildProxyTests(AsyncHTTPTestCase):
+class WorkerProxyTests(AsyncHTTPTestCase):
+    service_class = ProxyTestWorker
+    config = _make_config()
+
     def get_app(self):
         with mock.patch("xspawner.xspawner.Log"), \
                 mock.patch("xspawner.xspawner.set_store_logger"), \
                 mock.patch("xspawner.xspawner.tornado.httpserver.HTTPServer") as server:
-            ProxyTestWorker(_make_config(id="child", parent="admin"))
-        return server.call_args.args[0]
+            service = self.service_class(config=self.config)
+        app = server.call_args.args[0]
+        app.settings["proxy_manager"] = service
+        app.add_handlers(r".*", [
+            (r"/custom-proxy/([^/]+)/(.*)", ProxyHandler),
+        ])
+        return app
 
-    def test_child_serves_local_endpoints_without_registering_a_proxy(self):
+    def test_serves_local_endpoints_without_registering_a_proxy(self):
         self.assertEqual(self.fetch("/ping").body, b"pong")
         self.assertEqual(self.fetch("/proxy/job/ping").code, 404)
+
+    def test_direct_handler_registration_cannot_proxy(self):
+        self.assertEqual(self.fetch("/custom-proxy/job/ping").code, 404)
+
+
+class ChildManagerProxyTests(WorkerProxyTests):
+    service_class = ProxyTestManager
+    config = _make_config(id="child", parent="admin")

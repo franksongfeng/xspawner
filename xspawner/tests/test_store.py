@@ -10,10 +10,10 @@ from tornado.testing import AsyncTestCase, gen_test
 
 from xspawner import store
 from xspawner.tests.test_validation import _make_config
-from xspawner.xspawner import Worker
+from xspawner.xspawner import Manager
 
 
-class PortLookupWorker(Worker):
+class PortLookupManager(Manager):
     pass
 
 
@@ -66,12 +66,12 @@ class StoreContextTests(AsyncTestCase):
             db_path = Path(directory) / "cluster.db"
             await store.open_database(f"sqlite://{db_path.as_posix()}")
             try:
-                worker = PortLookupWorker(_make_config())
+                manager = PortLookupManager(config=_make_config())
                 branch = _make_config(id="branch-a", parent="admin", port=8101)._asdict()
                 middle = _make_config(id="middle.b", parent="branch-a", port=8102)._asdict()
                 leaf = _make_config(id="leaf", parent="middle.b", port=8103)._asdict()
                 cycle = dict(branch, id="admin", parent="middle.b")
-                self.assertTrue(await worker.addValue("branch", branch, "Children"))
+                self.assertTrue(await manager.addValue("branch", branch, "Children"))
                 with closing(sqlite3.connect(db_path)) as other, other:
                     for table, values in (("t_branch-a", [middle]), ("t_middle.b", [leaf, cycle])):
                         other.execute(f'CREATE TABLE "{table}" (id TEXT, agg TEXT, value TEXT)')
@@ -79,30 +79,30 @@ class StoreContextTests(AsyncTestCase):
                             (value["id"], "Children", json.dumps(value)) for value in values
                         ])
 
-                self.assertEqual(await worker.getPort("branch-a"), 8101)
-                self.assertIsNone(await worker.getPort("missing"))
-                self.assertIsNone(await worker.getPort("admin"))
-                with mock.patch.object(worker, "_find_child_port",
-                                       wraps=worker._find_child_port) as find_port:
-                    self.assertEqual(await worker.getPort("leaf"), 8103)
-                    self.assertEqual(await worker.getPort("leaf"), 8103)
+                self.assertEqual(await manager.getPort("branch-a"), 8101)
+                self.assertIsNone(await manager.getPort("missing"))
+                self.assertIsNone(await manager.getPort("admin"))
+                with mock.patch.object(manager, "_find_child_port",
+                                       wraps=manager._find_child_port) as find_port:
+                    self.assertEqual(await manager.getPort("leaf"), 8103)
+                    self.assertEqual(await manager.getPort("leaf"), 8103)
                     self.assertEqual(find_port.await_count, 1)
                     with closing(sqlite3.connect(db_path)) as other, other:
                         other.execute(
                             'UPDATE "t_middle.b" SET value = ? WHERE id = ?',
                             (json.dumps(dict(leaf, port=8104)), "leaf"),
                         )
-                    self.assertEqual(await worker.getPort("leaf"), 8104)
+                    self.assertEqual(await manager.getPort("leaf"), 8104)
                     self.assertEqual(find_port.await_count, 2)
 
                     await store.execute_sql(
                         'UPDATE "t_middle.b" SET value = ? WHERE id = ?',
                         [json.dumps(dict(leaf, port=8105)), "leaf"],
                     )
-                    self.assertEqual(await worker.getPort("leaf"), 8105)
+                    self.assertEqual(await manager.getPort("leaf"), 8105)
                     self.assertEqual(find_port.await_count, 3)
 
-                self.assertTrue(await worker.delValue("branch"))
-                self.assertIsNone(await worker.getPort("leaf"))
+                self.assertTrue(await manager.delValue("branch"))
+                self.assertIsNone(await manager.getPort("leaf"))
             finally:
                 await store.close_database()

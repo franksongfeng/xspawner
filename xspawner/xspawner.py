@@ -585,6 +585,10 @@ class ProxyHandler(tornado.websocket.WebSocketHandler):
         return headers
 
     async def _proxy(self, srv_id, rest):
+        manager = self.settings.get("proxy_manager")
+        if not isinstance(manager, Manager) or manager.getConfig().parent:
+            raise tornado.web.HTTPError(404)
+
         headers = self.request.headers
         websocket = self.request.method == "GET" and headers.get("Upgrade", "").lower() == "websocket"
         if websocket:
@@ -595,8 +599,7 @@ class ProxyHandler(tornado.websocket.WebSocketHandler):
                 await super().get(srv_id, rest)
                 return
 
-        worker = Worker.getInstance()
-        srv_port = await worker.getPort(srv_id)
+        srv_port = await manager.getPort(srv_id)
         if self._downstream_closed:
             self._auto_finish = False
             return
@@ -611,9 +614,9 @@ class ProxyHandler(tornado.websocket.WebSocketHandler):
         if websocket:
             await self._proxy_websocket(srv_port, target)
         else:
-            await self._proxy_http(worker, srv_id, srv_port, target)
+            await self._proxy_http(manager, srv_id, srv_port, target)
 
-    async def _proxy_http(self, worker, srv_id, port, target):
+    async def _proxy_http(self, manager, srv_id, port, target):
         client = tornado.tcpclient.TCPClient()
         response = None
         try:
@@ -647,7 +650,7 @@ class ProxyHandler(tornado.websocket.WebSocketHandler):
         except Exception as exc:
             if self._downstream_closed:
                 return
-            worker.eLog(f"proxy {self.request.method} {srv_id} failed: {exc}")
+            manager.eLog(f"proxy {self.request.method} {srv_id} failed: {exc}")
             if response and response.committed:
                 self._auto_finish = False
                 self.request.connection.close()
@@ -913,9 +916,6 @@ class Worker(Workerable):
 
         # create request queue
         self._req_queue = tornado.queues.Queue(256)
-        self._child_registration_lock = tornado.locks.Lock()
-        self._port_cache = OrderedDict()
-        self._port_cache_counters = None
 
 
         # start logger
@@ -942,12 +942,14 @@ class Worker(Workerable):
             (r"/static/(.*)", ResourceHandler, {"path": static_dir}),
             (r"/ping", PingPongHandler)
         ])
-        if not config.parent:
+        proxy_manager = self if isinstance(self, Manager) and not config.parent else None
+        if proxy_manager is not None:
             handlers.append((ProxyHandler.PREFIX + r"/([^/]+)/?(.*)", ProxyHandler))
         # start http server
         app = tornado.web.Application(
             handlers=handlers,
-            default_host="127.0.0.1"
+            default_host="127.0.0.1",
+            proxy_manager=proxy_manager,
         )
         if ssl_context is not None:
             self._server = tornado.httpserver.HTTPServer(
@@ -1284,75 +1286,6 @@ class Worker(Workerable):
     async def delValue(self, id: str) -> bool:
         return await self._store.delValue(id)
 
-    async def _child_records(self, parent_id=None):
-        if parent_id is None or parent_id == self._config.id:
-            parent_id = self._config.id
-            records = await self.getValues(agg=CHILDREN_AGG)
-        else:
-            records = await get_service_values(parent_id, CHILDREN_AGG)
-        return {
-            value["id"]: (key, value) for key, value in records.items()
-            if is_config_data(value) and value["parent"] == parent_id
-            and is_valid_service_id(value["id"]) and value["id"] != parent_id
-        }
-
-    async def getChildConfigs(self) -> dict:
-        """Return registered child configurations keyed by service ID."""
-        return {child_id: value for child_id, (_, value) in (await self._child_records()).items()}
-
-    async def getChildConfig(self, child_id: str) -> Optional[dict]:
-        """Return the registered child configuration, or None."""
-        record = (await self._child_records()).get(child_id)
-        return record[1] if record else None
-
-    async def getPort(self, id: str) -> Optional[int]:
-        """Find a registered descendant's port, preferring the nearest level."""
-        if not is_valid_service_id(id) or id == self._config.id:
-            return None
-
-        try:
-            counters = await get_sqlite_change_counters()
-        except Exception as exc:
-            self.dLog(f"could not read port cache version: {exc}")
-            counters = None
-        if counters != self._port_cache_counters:
-            self._port_cache = OrderedDict()
-            self._port_cache_counters = counters
-        cache = self._port_cache
-        if id in cache:
-            cache.move_to_end(id)
-            return cache[id]
-
-        port = await self._find_child_port(id)
-        if port is not None and counters is not None:
-            cache[id] = port
-            cache.move_to_end(id)
-            if len(cache) > PORT_CACHE_SIZE:
-                cache.popitem(last=False)
-        return port
-
-    async def _find_child_port(self, child_id: str) -> Optional[int]:
-        root_id = self._config.id
-        pending = deque([root_id])
-        visited = {root_id}
-        tables = None
-        while pending:
-            parent_id = pending.popleft()
-            if parent_id != root_id:
-                if tables is None:
-                    tables = set(await list_tables())
-                if f"t_{parent_id}" not in tables:
-                    continue
-            records = await self._child_records(parent_id)
-            record = records.get(child_id)
-            if record and is_valid_port(record[1]["port"]):
-                return int(record[1]["port"])
-            for service_id in sorted(records.keys() - visited):
-                pending.append(service_id)
-                visited.add(service_id)
-        return None
-
-
     # 所有子类共享单例
     @classmethod
     def getInstance(cls,**kwargs):
@@ -1477,6 +1410,74 @@ class Worker(Workerable):
 
 
 class Manager(Worker): # NOQA
+
+    async def _child_records(self, parent_id=None):
+        if parent_id is None or parent_id == self._config.id:
+            parent_id = self._config.id
+            records = await self.getValues(agg=CHILDREN_AGG)
+        else:
+            records = await get_service_values(parent_id, CHILDREN_AGG)
+        return {
+            value["id"]: (key, value) for key, value in records.items()
+            if is_config_data(value) and value["parent"] == parent_id
+            and is_valid_service_id(value["id"]) and value["id"] != parent_id
+        }
+
+    async def getChildConfigs(self) -> dict:
+        """Return registered child configurations keyed by service ID."""
+        return {child_id: value for child_id, (_, value) in (await self._child_records()).items()}
+
+    async def getChildConfig(self, child_id: str) -> Optional[dict]:
+        """Return the registered child configuration, or None."""
+        record = (await self._child_records()).get(child_id)
+        return record[1] if record else None
+
+    async def getPort(self, id: str) -> Optional[int]:
+        """Find a registered descendant's port, preferring the nearest level."""
+        if not is_valid_service_id(id) or id == self._config.id:
+            return None
+
+        try:
+            counters = await get_sqlite_change_counters()
+        except Exception as exc:
+            self.dLog(f"could not read port cache version: {exc}")
+            counters = None
+        if counters != self._port_cache_counters:
+            self._port_cache = OrderedDict()
+            self._port_cache_counters = counters
+        cache = self._port_cache
+        if id in cache:
+            cache.move_to_end(id)
+            return cache[id]
+
+        port = await self._find_child_port(id)
+        if port is not None and counters is not None:
+            cache[id] = port
+            cache.move_to_end(id)
+            if len(cache) > PORT_CACHE_SIZE:
+                cache.popitem(last=False)
+        return port
+
+    async def _find_child_port(self, child_id: str) -> Optional[int]:
+        root_id = self._config.id
+        pending = deque([root_id])
+        visited = {root_id}
+        tables = None
+        while pending:
+            parent_id = pending.popleft()
+            if parent_id != root_id:
+                if tables is None:
+                    tables = set(await list_tables())
+                if f"t_{parent_id}" not in tables:
+                    continue
+            records = await self._child_records(parent_id)
+            record = records.get(child_id)
+            if record and is_valid_port(record[1]["port"]):
+                return int(record[1]["port"])
+            for service_id in sorted(records.keys() - visited):
+                pending.append(service_id)
+                visited.add(service_id)
+        return None
 
     def _child_proxy_base(self) -> str:
         if self._config.parent:
@@ -2190,8 +2191,11 @@ class Manager(Worker): # NOQA
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
+        self._child_registration_lock = tornado.locks.Lock()
         self._child_failures = {}
         self._reaping = False
+        self._port_cache = OrderedDict()
+        self._port_cache_counters = None
 
 
 ##############################################################################
