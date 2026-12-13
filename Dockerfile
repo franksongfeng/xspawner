@@ -95,7 +95,7 @@ RUN case "${UBUNTU_VERSION}" in \
 
 COPY --from=builder /opt/venv /opt/venv
 RUN /opt/venv/bin/python -m pip check \
-    && /opt/venv/bin/python -c "import tornado, pywebio, pycurl, requests, psutil, tortoise, asyncpg; print('xspawner dependencies ok')"
+    && /opt/venv/bin/python -c "import tornado, pywebio, pycurl, requests, psutil, tortoise; print('xspawner dependencies ok')"
 
 WORKDIR /opt/xspawner
 

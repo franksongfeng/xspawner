@@ -14,12 +14,11 @@ import datetime
 import subprocess
 from typing import Optional, Tuple
 from contextlib import asynccontextmanager
+from urllib.parse import urlsplit
 
-import asyncpg
 from tornado.ioloop import IOLoop
 from tortoise.transactions import in_transaction
 from tortoise import Tortoise, fields, models
-from urllib.parse import quote_plus, unquote_plus
 
 from xspawner.constants import Config
 from xspawner.log import Log
@@ -51,96 +50,49 @@ def make_connection_str(setting: dict) -> str:
         raise ValueError(f"Miss category parameter in setting {setting}")
     category = setting["category"]
 
-    conn_str = ""
-    if category == "sqlite":
-        conn_str = '{}://{}'.format(
-            category,
-            setting["file"]
-            )
-    elif category == "postgres":
-        required = ["usr", "psw", "host", "port", "name"]
-        missing = [k for k in required if k not in setting]
-        if missing:
-            raise ValueError(f"Miss parameter: {missing}")
-        else:
-            conn_str = '{}://{}:{}@{}:{}/{}'.format(
-                category,
-                quote_plus(setting["usr"]),
-                quote_plus(setting["psw"]),
-                setting["host"],
-                setting["port"],
-                quote_plus(setting["name"])
-                )
-    else:
+    if category != "sqlite":
         raise ValueError(f"Invalid category: {category}")
-    return conn_str
+    return f"sqlite://{setting['file']}"
+
+
+def _parse_sqlite_url(conn_str: str) -> Tuple[str, str]:
+    if not isinstance(conn_str, str):
+        raise ValueError("Expected a SQLite connection string")
+
+    scheme, separator, _ = conn_str.partition("://")
+    if not separator or scheme.lower() != "sqlite":
+        raise ValueError("Unsupported database scheme. Expected sqlite://")
+
+    url = urlsplit(conn_str)
+    path = url.netloc + url.path
+    if not path:
+        raise ValueError("Empty SQLite database path")
+
+    # 兼容 sqlite:////abs/path 形式。
+    if path.startswith("//"):
+        path = path[1:]
+    return path, url.query
 
 
 def parse_connection_str(conn_str: str) -> dict:
-    """
-    将 make_connection_str 生成的连接字符串反解析为 settings dict。
-
-    输入示例:
-      "sqlite://kv.db"
-      "sqlite:///opt/data/kv.db"
-      "postgres://user%40corp:p%2Fw@db.local:5432/prod"
-
-    返回:
-      {"category": "sqlite", "file": "kv.db"}
-      {"category": "postgres", "usr": "user@corp", "psw": "p/w",
-       "host": "db.local", "port": 5432, "name": "prod"}
-    """
-    if not isinstance(conn_str, str) or "://" not in conn_str:
-        raise ValueError(f"Invalid conn_str: {conn_str!r}")
-
-    category, rest = conn_str.split("://", 1)
-    category = category.lower()
-
-    # ── sqlite: 剩余部分就是文件路径 ─────────────────────
-    if category == "sqlite":
-        if not rest:
-            raise ValueError(f"Empty sqlite file path: {conn_str!r}")
-        # SQLAlchemy 用 sqlite:////abs/path 表示绝对路径，
-        # 这里还原成普通的 /abs/path，便于 sqlite3/os 直接使用。
-        if rest.startswith("//"):
-            rest = rest[1:]
-        return {"category": "sqlite", "file": rest}
-
-    # ── postgres: usr:psw@host:port/name ─────────
-    if category == "postgres":
-        # usr/psw/name 已被 quote_plus 编码, 因此不含未编码的 : @ /
-        m = re.fullmatch(
-            r"(?P<usr>[^:@/]+):(?P<psw>[^@]*)@"
-            r"(?P<host>[^:/]+):(?P<port>\d+)"
-            r"/(?P<name>.+)",
-            rest,
-        )
-        if not m:
-            raise ValueError(f"Invalid {category} conn_str: {conn_str!r}")
-        g = m.groupdict()
-        return {
-            "category": category,
-            "usr":  unquote_plus(g["usr"]),
-            "psw":  unquote_plus(g["psw"]),
-            "host": g["host"],           # host 未编码, 原样返回
-            "port": int(g["port"]),      # 转 int 便于直接用
-            "name": unquote_plus(g["name"]),
-        }
-    raise ValueError(f"Invalid category: {category}")
+    """解析 SQLite 连接字符串并返回数据库文件路径。"""
+    path, _ = _parse_sqlite_url(conn_str)
+    return {"category": "sqlite", "file": path}
 
 
 async def open_database(conn: str, plugin_module: Optional[str] = None):
     """初始化连接，并为存储模块及可选的插件模块注册模型和建表。"""
-    scheme, separator, _ = conn.partition("://")
-    if not separator or scheme.lower() not in ("sqlite", "postgres", "postgresql", "asyncpg", "psycopg"):
-        raise ValueError(f"Unsupported database scheme: {scheme if separator else ''}")
+    path, query = _parse_sqlite_url(conn)
+    db_url = make_connection_str({"category": "sqlite", "file": path})
+    if query:
+        db_url += "?" + query
 
     options = {}
     if "_enable_global_fallback" in inspect.signature(Tortoise.init).parameters:
         # 每个服务进程有一个数据库，初始化和后续查询分别在不同任务中运行。
         options["_enable_global_fallback"] = True
     await Tortoise.init(
-        db_url=conn,
+        db_url=db_url,
         modules={
             'models': [__name__, plugin_module] if plugin_module else [__name__]
         },
@@ -149,10 +101,9 @@ async def open_database(conn: str, plugin_module: Optional[str] = None):
 
     await Tortoise.generate_schemas(safe=True)
 
-    # 如果是 SQLite，启用 WAL 模式并设置 busy_timeout
-    if get_database_category() == "sqlite":
-        await get_database_connection().execute_query("PRAGMA journal_mode=WAL;")
-        await get_database_connection().execute_query("PRAGMA busy_timeout=5000;")  # 可选：等待锁超时 5 秒
+    connection = get_database_connection()
+    await connection.execute_query("PRAGMA journal_mode=WAL;")
+    await connection.execute_query("PRAGMA busy_timeout=5000;")
 
 
 def get_database_connection():
@@ -170,8 +121,8 @@ async def close_database():
     await Tortoise.close_connections()
 
 
-def _quote_pg_ident(name: str) -> str:
-    """PostgreSQL 标识符转义：双引号包裹，内部双引号翻倍"""
+def _quote_identifier(name: str) -> str:
+    """SQL 标识符转义：双引号包裹，内部双引号翻倍"""
     return '"' + name.replace('"', '""') + '"'
 
 
@@ -189,46 +140,20 @@ def _check_ident(name: str) -> str:
     return name
 
 
-def _adapt_sql(sql: str, dialect: str) -> str:
-    """
-    把数据库无关的 '?' 占位符适配到目标方言：
-      - sqlite:   原样使用 '?'
-      - postgres: '?' -> '$1', '$2', ...
-
-    注意：本函数只做简单替换，字符串字面量里的 '?' 会被误替换。
-    生产环境若 SQL 里含字面 '?'，请直接使用对应驱动的原生占位符并调用
-    execute_sql(sql, params, adapt=False)。
-    """
-    if dialect == "sqlite":
-        return sql
-    if dialect == "postgres":
-        counter = [0]
-
-        def _repl(_m):
-            counter[0] += 1
-            return f"${counter[0]}"
-
-        return re.sub(r"\?", _repl, sql)
-    return sql
-
-
 async def execute_sql(sql: str, params: Optional[list] = None,
                       adapt: bool = True) -> int:
     """
     执行一条写操作 SQL（INSERT / UPDATE / DELETE / DDL）。
 
     参数:
-      - sql:    SQL 语句，占位符用 '?'（adapt=True 时自动适配方言）
+      - sql:    SQL 语句，占位符用 '?'
       - params: 占位符对应的参数列表
-      - adapt:  是否自动适配占位符。False 时按当前驱动的原生占位符处理
+      - adapt:  为兼容旧调用保留。直接使用 SQLite 占位符
 
     返回:
       受影响的行数。驱动不提供时返回 -1。
     """
     conn = get_database_connection()
-    dialect = get_database_category()
-    if adapt:
-        sql = _adapt_sql(sql, dialect)
     try:
         return await conn.execute_query(sql, params or [])
     except Exception as e:
@@ -241,9 +166,6 @@ async def select_sql(sql: str, params: Optional[list] = None,
     执行 SELECT，返回 list[dict]。每行是 {列名: 值} 的字典。
     """
     conn = get_database_connection()
-    dialect = get_database_category()
-    if adapt:
-        sql = _adapt_sql(sql, dialect)
     try:
         return await conn.execute_query_dict(sql, params or [])
     except Exception as e:
@@ -273,9 +195,6 @@ async def execute_many(sql: str, params_list: list,
     返回成功执行的条数。
     """
     conn = get_database_connection()
-    dialect = get_database_category()
-    if adapt:
-        sql = _adapt_sql(sql, dialect)
     ok = 0
     for params in params_list:
         try:
@@ -290,24 +209,8 @@ async def execute_many(sql: str, params_list: list,
 
 
 async def execute_script(script: str) -> bool:
-    """
-    执行多语句 SQL 脚本（分号分隔）。
-    - SQLite: 走 executescript，语义最完整
-    - 其它: 按 ';' 拆分逐条执行
-    """
-    conn = get_database_connection()
-    dialect = get_database_category()
-
-    if dialect == "sqlite":
-        # Tortoise 内部持有的 aiosqlite 连接
-        raw = getattr(conn, "_connection", None)
-        if raw is not None and hasattr(raw, "executescript"):
-            await raw.executescript(script)
-            return True
-
-    stmts = [s.strip() for s in script.split(";") if s.strip()]
-    for s in stmts:
-        await execute_sql(s, adapt=False)
+    """执行 SQLite 多语句脚本。"""
+    await get_database_connection().execute_script(script)
     return True
 
 
@@ -338,19 +241,10 @@ async def transaction(connection_name: str = "default"):
 # ---------------- 元数据 ----------------
 async def list_tables() -> list:
     """返回当前数据库中的所有表名。"""
-    dialect = get_database_category()
-    if dialect == "sqlite":
-        rows = await select_sql(
-            "SELECT name FROM sqlite_master "
-            "WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
-        )
-    elif dialect == "postgres":
-        rows = await select_sql(
-            "SELECT table_name FROM information_schema.tables "
-            "WHERE table_schema = current_schema() ORDER BY table_name"
-        )
-    else:
-        return []
+    rows = await select_sql(
+        "SELECT name FROM sqlite_master "
+        "WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+    )
     return [next(iter(r.values())) for r in rows]
 
 
@@ -365,7 +259,7 @@ async def get_service_values(service_id: str, agg: str) -> dict:
     """Read a service's state table without switching the process's Store model."""
     if not is_valid_service_id(service_id):
         return {}
-    table = _quote_pg_ident(f"t_{service_id}")
+    table = _quote_identifier(f"t_{service_id}")
     rows = await select_sql(f"SELECT id, value FROM {table} WHERE agg = ?", [agg])
     records = {}
     for row in rows:
@@ -382,8 +276,6 @@ async def get_service_values(service_id: str, agg: str) -> dict:
 async def get_sqlite_change_counters() -> Optional[Tuple[object, int, int]]:
     """Track SQLite changes from both the current connection and other connections."""
     connection = get_database_connection()
-    if connection.capabilities.dialect != "sqlite":
-        return None
     row = await select_one(
         "SELECT data_version, total_changes() AS local_changes FROM pragma_data_version"
     )
@@ -391,48 +283,14 @@ async def get_sqlite_change_counters() -> Optional[Tuple[object, int, int]]:
 
 
 async def describe_table(name: str) -> list:
-    """返回表的列信息（list[dict]，字段随方言而异）。"""
+    """返回 SQLite 表的列信息。"""
     _check_ident(name)
-    dialect = get_database_category()
-    if dialect == "sqlite":
-        return await select_sql(f"PRAGMA table_info('{name}')")
-    if dialect == "postgres":
-        return await select_sql(
-            "SELECT column_name, data_type, is_nullable "
-            "FROM information_schema.columns "
-            "WHERE table_schema = current_schema() AND table_name = ? "
-            "ORDER BY ordinal_position",
-            [name],
-        )
-    return []
+    return await select_sql(f"PRAGMA table_info('{name}')")
 
 
 # ============================================================================
 # 销毁数据库
 # ============================================================================
-
-async def _drop_postgres_database(host, port, usr, psw, name):
-    # 连到默认的 postgres 管理库
-    conn = await asyncpg.connect(
-        host=host, port=port,
-        user=usr, password=psw,
-        database="postgres",
-    )
-    try:
-        # 先终止目标库上的其他连接
-        await conn.fetch(
-            "SELECT pg_terminate_backend(pid) "
-            "FROM pg_stat_activity "
-            "WHERE datname = $1 AND pid <> pg_backend_pid()",
-            name,
-        )
-        # 删除数据库
-        await conn.execute(
-            f"DROP DATABASE IF EXISTS {_quote_pg_ident(name)}"
-        )
-    finally:
-        await conn.close()
-
 
 def _drop_sqlite_database(file):
     files_to_delete = [file, f"{file}-shm", f"{file}-wal"]
@@ -442,47 +300,17 @@ def _drop_sqlite_database(file):
 
 
 async def drop_database(conn: str):
-
-    await IOLoop.current().run_in_executor(None, backup_database, conn)
-
     setting = parse_connection_str(conn)
-    if "category" not in setting:
-        raise ValueError(f"Miss category parameter in setting {setting}")
-    category = setting["category"]
-
+    await IOLoop.current().run_in_executor(None, backup_database, conn)
     try:
         await close_database()
     except Exception:
         pass
-
-    if category == "sqlite":
-        if "file" not in setting:
-            raise ValueError("Miss file parameter in setting")
-        _drop_sqlite_database(setting["file"])
-        return
-
-    elif category == "postgres":
-
-        required = ["usr", "psw", "host", "port", "name"]
-        missing = [k for k in required if k not in setting]
-        if missing:
-            raise ValueError(f"Miss parameter: {missing}")
-
-        host = setting["host"]
-        port = int(setting["port"])
-        usr = setting["usr"]
-        psw = setting["psw"]
-        dbname = setting["name"]
-
-        await _drop_postgres_database(host, port, usr, psw, dbname)
-    else:
-        raise ValueError(f"Invalid category: {category}")
+    _drop_sqlite_database(setting["file"])
 
 
 async def checkpoint_database():
-    conn_obj = Tortoise.get_connection("default")
-    if conn_obj.capabilities.dialect == "sqlite":
-        await conn_obj.execute_query("PRAGMA wal_checkpoint(TRUNCATE);")
+    await get_database_connection().execute_query("PRAGMA wal_checkpoint(TRUNCATE);")
 
 
 # ============================================================================
@@ -527,69 +355,9 @@ def _backup_sqlite_database(file: str, outfile: str = None) -> bool:
     return True
 
 
-def _backup_postgres_database(host, port, usr, psw, name, outfile: str = None) -> bool:
-    """
-    用 pg_dump 备份 PostgreSQL 数据库。
-    需要安装 > sudo apt install postgresql-client
-    参数:
-      - host/port/usr/psw/name: 连接参数
-      - outfile: 输出文件，默认 f"{name}.sql.bak"
-
-    返回: True 成功 / 失败抛 RuntimeError
-    """
-    if outfile is None:
-        outfile = f"{name}.{_timestamp()}.sql"
-
-    # pg_dump 从环境变量 PGPASSWORD 读密码，避免命令行泄露
-    env = os.environ.copy()
-    env["PGPASSWORD"] = psw
-
-    cmd = [
-        "pg_dump",
-        "-h", host,
-        "-p", str(port),
-        "-U", usr,
-        "-F", "p",          # 纯文本 SQL 格式
-        "-f", outfile,      # 直接写文件
-        "--no-owner",       # 不带 owner
-        "--no-privileges",  # 不带 GRANT
-        name,
-    ]
-    result = subprocess.run(cmd, env=env, capture_output=True, check=False)
-    if result.returncode != 0:
-        raise RuntimeError(
-            f"pg_dump failed: {result.stderr.decode(errors='replace')}"
-        )
-
-    return True
-
-
 def backup_database(conn: str, outfile: str = None) -> bool:
     setting = parse_connection_str(conn)
-    if "category" not in setting:
-        raise ValueError(f"Miss category parameter in setting {setting}")
-    category = setting["category"]
-
-    if category == "sqlite":
-        if "file" not in setting:
-            raise ValueError("Miss file parameter in setting")
-        return _backup_sqlite_database(setting["file"], outfile)
-
-    if category != "postgres":
-        raise ValueError(f"Invalid category: {category}")
-
-    required = ["usr", "psw", "host", "port", "name"]
-    missing = [k for k in required if k not in setting]
-    if missing:
-        raise ValueError(f"Miss parameter: {missing}")
-
-    host = setting["host"]
-    port = int(setting["port"])
-    usr = setting["usr"]
-    psw = setting["psw"]
-    dbname = setting["name"]
-
-    return _backup_postgres_database(host, port, usr, psw, dbname, outfile)
+    return _backup_sqlite_database(setting["file"], outfile)
 
 
 # ============================================================================

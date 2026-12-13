@@ -20,12 +20,12 @@ LOOPBACK_HOST = "127.0.0.1"
 # 未设置该变量时退回当前工作目录。
 DATA_DIR = os.path.abspath(os.environ.get("XSPAWNER_DATA_DIR", "."))
 
-# 集群标识同时用于数据库文件名、systemd 单元和代理路径。
+# 集群标识用于数据库文件名和 systemd 单元名。
 CLUSTER = os.environ.get("XSPAWNER_CLUSTER", "default")
 if not re.fullmatch(r"[a-z0-9_]+", CLUSTER):
     raise ValueError(f"Invalid XSPAWNER_CLUSTER {CLUSTER!r}: use only a-z, 0-9, and _")
 LOCAL_DB = os.path.join(DATA_DIR, f"{CLUSTER}.db")
-LOCAL_DB_URL = "sqlite:///" + LOCAL_DB
+LOCAL_DB_URL = "sqlite://" + LOCAL_DB
 LOG_FILE = os.path.join(DATA_DIR, f"{CLUSTER}.log")
 
 Config = namedtuple("Config", [

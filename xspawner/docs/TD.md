@@ -131,7 +131,7 @@ XSPAWNER_CLUSTER=default /opt/venv/bin/python -u -m xspawner --id admin --plugin
 
 `POST /get_children` 返回当前服务登记的子服务逻辑 ID。启动已登记的子服务可调用 `POST /start_child`，请求体为 `{"id": "<child-id>"}`。创建尚未登记的子服务时，向该接口提交包含当前 `Config` 全部字段的请求体。
 
-根服务与子服务共用 `Config`。登记新建子服务时固定设置 `host="127.0.0.1"`、`access="127.0.0.1"`、`ssl=False`、`certfile=""` 和 `keyfile=""`。子服务的对外地址由父服务的完整代理地址生成。
+根服务与子服务共用 `Config`。登记新建子服务时固定设置 `host="127.0.0.1"`、`access="127.0.0.1"`、`ssl=False`、`certfile=""` 和 `keyfile=""`。任意层级的子服务都用根服务地址加上 `/proxy/<id>` 生成对外地址。
 
 | 操作 | 命令 |
 | --- | --- |

@@ -12,7 +12,7 @@ XSpawner provides the following key features:
 - **🌐 Simple Lifecycle Management**: Manage service creation, startup, and shutdown through dependency relationships.
 - **⚡ Asynchronous Programming**: Powered by Tornado's battle-tested coroutines for high-performance asynchronous processing.
 - **🔒 Security Enhancement**: Native support for SSL/TLS certificates to ensure secure communication.
-- **🗄️ Database Support**: The storage module supports SQLite and PostgreSQL through Tortoise ORM. The deployment backup script copies the SQLite cluster database and plugin files to the host.
+- **🗄️ Database Support**: The storage module uses SQLite through Tortoise ORM. The deployment backup script copies the cluster database and plugin files to the host.
 
 Each service instance has its own store table. `Store.getValues()` reads ungrouped records by default, `addValue()` creates a record, and `updateValue()` updates an existing record. Child configurations use UUID keys in the `Children` group and can be listed with `getValues(agg="Children")`. See the [Store reference](xspawner/docs/TD.md#store) for grouping and return values.
 

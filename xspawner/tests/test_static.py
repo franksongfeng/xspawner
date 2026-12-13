@@ -9,7 +9,7 @@
 
 测试直接用与 ``Worker.__init__`` 相同的 root（``RES_DIR_TEMP.format(plugin)``
 的绝对路径）挂载 ``ResourceHandler``，不启动数据库/systemd。
-若本机缺少 pycurl/asyncpg（xspawner.xspawner 无法导入），用例自动跳过。
+若本机缺少运行时依赖导致 xspawner.xspawner 无法导入，用例自动跳过。
 """
 
 import os

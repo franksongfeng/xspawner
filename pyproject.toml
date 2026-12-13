@@ -7,11 +7,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "xspawner"
+description = "A modular, dynamic Python web service generator"
 authors = [{name = "Song Feng", email = "43217183@qq.com"}]
 readme = "README.md"
 license = {text = "Apache-2.0"}
 requires-python = ">=3.8"
-dynamic = ["version", "description"]
+dynamic = ["version"]
 # Python 3.8 是 Ubuntu 20.04 的默认版本；部分依赖的新版本已不再支持 3.8，
 # 因此用环境标记固定 3.8 上可用的最后一批版本。
 dependencies = [
@@ -25,8 +26,6 @@ dependencies = [
     "psutil>=5.9.5",
     "tortoise-orm>=0.23.0,<0.24; python_version < '3.9'",
     "tortoise-orm>=0.23.0; python_version >= '3.9'",
-    "asyncpg>=0.30.0,<0.31; python_version < '3.9'",
-    "asyncpg>=0.30.0; python_version >= '3.9'",
     "pipx==1.7.1"
 ]
 
@@ -49,3 +48,6 @@ packages = [
 xspawner = [
     "static/*"
 ]
+
+[tool.setuptools.dynamic]
+version = {attr = "xspawner.__version__.__version__"}

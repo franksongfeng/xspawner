@@ -19,12 +19,40 @@ class PortLookupWorker(Worker):
 
 class StoreContextTests(AsyncTestCase):
     @gen_test
+    async def test_database_url_options_are_not_part_of_backup_path(self):
+        with TemporaryDirectory() as directory:
+            db_path = Path(directory) / "cluster.db"
+            conn = f"sqlite://{db_path.as_posix()}?journal_size_limit=8192"
+            await store.open_database(conn)
+            try:
+                self.assertTrue(db_path.is_file())
+                self.assertEqual(await store.select_value("PRAGMA journal_size_limit"), 8192)
+                with mock.patch.object(store, "_backup_sqlite_database") as backup:
+                    store.backup_database(conn)
+                backup.assert_called_once_with(db_path.as_posix(), None)
+            finally:
+                await store.close_database()
+
+    @gen_test
+    async def test_non_sqlite_scheme_is_rejected_before_initializing_orm(self):
+        with mock.patch.object(store.Tortoise, "init") as initialize:
+            for scheme in ("postgres", "postgresql", "asyncpg", "psycopg"):
+                with self.subTest(scheme=scheme), self.assertRaisesRegex(ValueError, "sqlite://"):
+                    await store.open_database(f"{scheme}://localhost/db")
+        initialize.assert_not_called()
+
+    @gen_test
     async def test_database_is_available_to_a_separate_task(self):
         # Worker 在单独的任务中打开数据库，请求任务随后读写。
         await convert_yielded(store.open_database("sqlite://:memory:"))
         try:
             self.assertTrue(await store.Store.addValue("test_key", {"ready": True}))
             self.assertEqual(await store.Store.getValue("test_key"), {"ready": True})
+            await store.execute_script(
+                "CREATE TABLE script_test (value TEXT);"
+                "INSERT INTO script_test VALUES ('a;b');"
+            )
+            self.assertEqual(await store.select_value("SELECT value FROM script_test"), "a;b")
         finally:
             await store.close_database()
 
