@@ -367,10 +367,10 @@ class Administrator(Manager): # NOQA
         except Exception as e:
             self.eLog("upload app {} failed: {}: {}".format(
                 target_fname, type(e).__name__, e))
-            put_error("Failed to upload app {}".format(target_fname))
+            put_error("Failed to upload app {}".format(stem))
             return
         if not uploaded:
-            put_error("Failed to upload app {}".format(target_fname))
+            put_error("Failed to upload app {}".format(stem))
             return
 
         pkgfname = os.path.join(APP_DIR, stem)
