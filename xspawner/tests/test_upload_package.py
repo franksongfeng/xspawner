@@ -8,12 +8,14 @@ import io
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
 from unittest import mock
 
 import xspawner.xspawner as xs
+import xspawner.misc as misc
 import xspawner.validation as validation
 from tornado.testing import AsyncTestCase, gen_test
 
@@ -70,13 +72,30 @@ class UploadPackageTests(AsyncTestCase):
         with open(os.path.join(nested, "keep.txt"), "wb") as f:
             f.write(b"stale")
 
-        ok = await self.srv._upload_app(
-            None, b"class Demo: pass\n", "demo.py", {})
+        source = (
+            b"from xspawner.xspawner import Manager\n"
+            b"__all__ = []\n"
+            b"class _Demo(Manager):\n    pass\n"
+        )
+        with mock.patch.object(misc, "APP_DIR", self.tmp), mock.patch.dict(sys.modules):
+            sys.modules.pop(misc.APP_PKG, None)
+            ok = await self.srv._install_app(
+                source, "demo.py", {}, validate=True, expected_class="_Demo")
+            self.assertTrue(ok)
+            archive = io.BytesIO()
+            with zipfile.ZipFile(archive, "w") as package:
+                for filename in ("demo.py", "__init__.py"):
+                    package.write(os.path.join(old_pkg, filename), "demo/" + filename)
+            self.assertTrue(await self.srv._install_app(
+                archive.getvalue(), "demo.zip", {}, validate=True,
+                expected_class="_Demo"))
+            cls = xs._app_class_available("demo")
+            self.assertEqual(cls.__module__, misc.APP_PKG + ".demo.demo")
+            self.assertEqual(sys.modules[misc.service_module_name("demo")].__all__, [])
 
-        self.assertTrue(ok)
-        self.assertTrue(os.path.isdir(os.path.join(self.tmp, "demo")))
-        with open(os.path.join(self.tmp, "demo", "__init__.py"), "rb") as f:
-            self.assertEqual(f.read(), b"class Demo: pass\n")
+        self.assertTrue(os.path.isfile(os.path.join(old_pkg, "__init__.py")))
+        with open(os.path.join(old_pkg, "demo.py"), "rb") as f:
+            self.assertEqual(f.read(), source)
         self.assertFalse(os.path.exists(old_module))
         self.assertFalse(os.path.exists(os.path.join(old_pkg, "old.py")))
         self.assertFalse(os.path.exists(os.path.join(nested, "keep.txt")))
@@ -222,6 +241,8 @@ class UploadPackageTests(AsyncTestCase):
     async def test_upgrade_page_installs_new_requirement(self):
         srv, ui = await self.run_upgrade_page()
         srv._upgrade_child.assert_awaited_once_with(None, {"id": "child"})
+        pkg = os.path.join(self.tmp, "demo")
+        self.assertEqual(set(os.listdir(pkg)), {"__init__.py", "demo.py"})
         ui["put_success"].assert_called_once()
 
     @gen_test
@@ -281,7 +302,7 @@ class UploadPackageTests(AsyncTestCase):
     async def test_invalid_metadata_stops_creation_before_pip(self):
         uploaded = b'# /// script\n# dependencies = ["package=>1"]\n# ///\n'
         with mock.patch.object(xs.subprocess, "run") as pip:
-            with self.assertRaisesRegex(xs.AppDependencyError, "__init__.py"):
+            with self.assertRaisesRegex(xs.AppDependencyError, r"demo\.py"):
                 await self.srv._install_app(
                     uploaded, "demo.py", {}, validate=True, install_dependencies=True)
         pip.assert_not_called()

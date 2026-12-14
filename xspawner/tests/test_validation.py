@@ -654,7 +654,7 @@ class AppOpsTests(AsyncTestCase):
 
     @gen_test
     async def test_upload_rejects_unsupported_or_bad_names(self):
-        for fname in ("evil.txt", "a-b.py", "..py", ".py"):
+        for fname in ("evil.txt", "a-b.py", "..py", ".py", "__init__.py"):
             rt = await self.srv._upload_app(None, b"x=1", fname, {})
             self.assertFalse(rt, fname)
 
@@ -664,6 +664,8 @@ class AppOpsTests(AsyncTestCase):
         self.assertTrue(rt)
         self.assertTrue(os.path.isfile(
             os.path.join(self.apps, "OK", "__init__.py")))
+        with open(os.path.join(self.apps, "OK", "OK.py"), "rb") as source:
+            self.assertEqual(source.read(), b"print(1)\n")
         self.assertFalse(os.path.exists(
             os.path.join(self.apps, "OK.py")))
 

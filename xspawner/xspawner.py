@@ -146,12 +146,25 @@ def _find_package_manager_classes(pkg_root):
     return found
 
 
+_MODULE_PACKAGE_INIT = """\
+from importlib import import_module as _import_module
+
+_source = _import_module("." + __package__.rsplit(".", 1)[-1], __package__)
+globals().update({name: value for name, value in vars(_source).items()
+                  if not name.startswith("__") or name not in globals()})
+"""
+
+
 def _package_exports_manager(pkg_root, candidates):
     """检查 __init__.py 是否已经导出候选 Manager 类。"""
     init = os.path.join(pkg_root, "__init__.py")
     try:
         with open(init, encoding="utf-8", errors="surrogateescape") as f:
-            tree = ast.parse(f.read(), filename=init)
+            source = f.read()
+        # 单文件应用下载成 ZIP 后重新上传时，保留其生成的包入口。
+        if source == _MODULE_PACKAGE_INIT:
+            return True
+        tree = ast.parse(source, filename=init)
     except Exception:
         return False
 
@@ -200,7 +213,8 @@ def _normalize_package_exports(pkg_root, stem):
 def _stage_app_package(stem, ext, fdata):
     """把上传内容暂存为 <stem>/ 包目录，返回 staging 根目录。
 
-    .py 会写入 <stem>/__init__.py；.zip 必须包含 <stem>/__init__.py。
+    .py 保留为 <stem>/<stem>.py，由生成的 __init__.py 导出其成员。
+    .zip 必须包含 <stem>/__init__.py。
     调用方负责把 staging/<stem> 移动到应用目录并覆盖旧版本。
     """
     root = os.path.realpath(APP_DIR)
@@ -209,9 +223,14 @@ def _stage_app_package(stem, ext, fdata):
     try:
         pkg_stage = os.path.join(staging, stem)
         if ext == ".py":
+            if stem.lower() == "__init__":
+                raise ValueError("__init__.py is reserved for the package entry point")
             os.makedirs(pkg_stage)
-            with open(os.path.join(pkg_stage, "__init__.py"), "wb") as f:
+            with open(os.path.join(pkg_stage, stem + ".py"), "wb") as f:
                 f.write(fdata)
+            with open(os.path.join(pkg_stage, "__init__.py"), "w", encoding="utf-8") as f:
+                # 保留原模块的可见成员，供应用入口类和模型发现使用。
+                f.write(_MODULE_PACKAGE_INIT)
         elif ext == ".zip":
             with zipfile.ZipFile(io.BytesIO(fdata), "r") as zipf:
                 names = zipf.namelist()
@@ -2057,7 +2076,7 @@ class Manager(Worker): # NOQA
             return False
 
         # 统一安装为同名包目录：
-        #   - 单文件模块写入 <stem>/__init__.py；
+        #   - 单文件模块保留在包内，由生成的 __init__.py 暴露入口；
         #   - zip 必须提供 <stem>/__init__.py。
         # 先写 staging，再整体覆盖目的目录，避免 .py 与同名目录互相遮蔽。
         try:
