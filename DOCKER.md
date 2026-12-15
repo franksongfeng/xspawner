@@ -13,8 +13,8 @@
 
 - **一个集群 = 一个容器**。根服务和它管理的所有子服务都在同一个容器内，由容器里的 systemd 管理。每个服务有独立的 service 和 socket 单元。
 - **服务树**：根服务下辖多级子服务。子服务的类继承 `Manager`，可以继续管理自己的子服务；叶子服务不登记子服务。
-- **默认根服务应用程序**是内置的 `administrator`（`Administrator` 类），只支持根服务角色，默认实例 ID 为 `admin`。它在同一端口提供管理页面和 `/proxy/<id>/`，并在配置证书时终止 TLS。[HTTP 路由参考](xspawner/docs/PATH.md)
-- **同一镜像可供多个集群使用**。域名、集群名、根服务名和端口在 `docker run` 时通过环境变量传入。
+- **默认根服务应用程序**是内置的 `administrator`（`Administrator` 类，只支持根服务角色），默认实例 ID 为 `admin`。它在同一端口提供管理页面和 `/proxy/<id>/`，启用 TLS 并加载证书和私钥后，由根服务终止 TLS。[HTTP 路由参考](xspawner/docs/PATH.md)
+- **同一镜像可供多个集群使用**。域名或 IP、集群名、根服务实例 ID 和端口在 `docker run` 时通过环境变量传入。
 - 全部用 `docker build` / `docker run` 完成，不使用 Docker Compose。
 - 基础系统默认是 **Ubuntu 20.04 / Python 3.8**，也可构建 **Ubuntu 24.04 / Python 3.12** 镜像。
 - 集群之间通过独立的容器名、数据卷和应用卷隔离。
@@ -40,7 +40,7 @@
 
 ## 3. 快速开始（单集群）
 
-前置条件为 Docker Engine 20.10+。部署在局域网内，各集群的根服务和子服务监听端口须避免冲突。
+前置条件为 Docker Engine 20.10+。各集群共享宿主机网络，根服务和子服务的监听端口须避免冲突。
 
 ```bash
 chmod +x deploy/*.sh
@@ -53,6 +53,8 @@ chmod +x deploy/*.sh
 ```
 
 > 如果镜像已经发布到镜像仓库，可以跳过构建，用 `./deploy/pull.sh <registry>/<namespace>/xspawner:<tag>` 拉到本机再部署，见第 4 节。
+
+完整部署示例见[从源码部署](xspawner/docs/SRC_DEPLOY.md)和[从 ACR 部署](xspawner/docs/ACR_DEPLOY.md)。
 
 访问：
 
@@ -334,9 +336,9 @@ sudo systemctl restart docker
 
 直接运行容器时，`XSPAWNER_CLUSTER` 默认取 `default`。
 
-## 6. 局域网访问
+## 6. 服务访问与 TLS
 
-根服务使用部署时指定的局域网 IP 或域名和端口，例如 `http://192.168.1.10:8000/`。部署脚本让根服务默认监听 `0.0.0.0`，子服务只监听 `127.0.0.1`，各自使用独立端口。
+客户端使用部署时指定的 IP 或域名和端口访问根服务，例如 `http://192.168.1.10:8000/`。部署脚本让根服务默认监听 `0.0.0.0`，子服务只监听 `127.0.0.1`，各自使用独立端口。
 
 根服务和子服务在同一台主机上监听不同端口。客户端使用同一个主机名和根服务端口。例如，访问 `http://192.168.1.10:8000/proxy/demo/ping` 时，根服务通过回环接口将请求转发到 `demo` 监听端口上的 `/ping`。只有作为根服务运行的 `Manager` 子类提供内置代理，所有层级的子服务都通过一个 `/proxy/<id>/` 前缀访问。子服务的 `getAddr()` 与 `POST /get_info` 的 `addr` 字段提供同一代理地址。内置代理支持 HTTP、SSE 和 WebSocket。详见[子服务代理](xspawner/docs/TD.md#子服务代理)。
 
@@ -370,7 +372,7 @@ XSPAWNER_KEYFILE=/srv/xspawner/tls/privkey.pem \
 | `XSPAWNER_APP_DIR` | `/opt/xspawner/user-apps` | 用户应用目录 |
 | `XSPAWNER_LIBS` | 空 | 启动时额外安装的 pip 包，逗号分隔 |
 | `XSPAWNER_ADDITIONAL` | 空 | 原样传给根服务的附加字符串 |
-| `XSPAWNER_PARENT` | 空 | 直接用 `docker run` 启动用户应用作为子服务时可指定父服务 ID |
+| `XSPAWNER_PARENT` | 空 | 父服务的实例 ID，根服务留空。集群中的子服务由父服务在同一容器内启动 |
 | `XSPAWNER_CERTFILE` / `XSPAWNER_KEYFILE` | 空 | 根服务的证书和私钥。使用 `cluster.sh` 时填写宿主机绝对路径，使用 `docker run` 时填写挂载后的容器内路径 |
 
 以下选项由 Python 服务进程读取。当前容器入口脚本未将它们传入 systemd 服务环境，仅在 `cluster.sh` 或 `docker run` 中设置这些变量时，服务仍使用下表中的默认值。

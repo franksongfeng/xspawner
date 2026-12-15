@@ -2,7 +2,7 @@
 
 内置根服务应用程序 `administrator` 的类是 `Administrator`，由核心模块 `xspawner.administrator` 提供。它继承 `Manager`，后者继承 `Worker`。`Worker` 和 `Manager` 是基类，服务实例由具体子类创建。下表按实现类列出项目内置路由。应用可以注册额外的 API 和页面，已加载应用的路由会在实例启动时挂载。
 
-根服务的入口为 `<scheme>://<host>:<port>/`。根服务启用 TLS 并成功加载证书和私钥时使用 `https`，默认使用 `http`。从外部调用子服务提供的 `Worker` 或 `Manager` 路由时，将路径接在根服务地址的 `/proxy/<id>` 后。
+根服务的入口为 `<scheme>://<host>:<port>/`。默认使用 `http`。启用 TLS 并加载证书和私钥后，由根服务终止 TLS，客户端使用 `https` 访问根服务和子服务代理。调用子服务的路由时，将路径接在根服务地址的 `/proxy/<id>` 后。[服务访问与 TLS](../../DOCKER.md#6-服务访问与-tls)
 
 ## Worker
 

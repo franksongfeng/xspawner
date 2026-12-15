@@ -21,7 +21,7 @@ docker pull "$IMAGE"
 docker image inspect "$IMAGE" --format '{{.Os}}/{{.Architecture}} {{json .RepoDigests}}'
 ```
 
-核对镜像架构与服务器匹配，镜像摘要与发布时记录的一致。使用 ACR VPC 内网地址时，将 `REGISTRY` 换成实例提供的内网域名。[ACR 仓库说明](xspawner/docs/ACR.md)
+核对镜像架构与服务器匹配，镜像摘要与发布时记录的一致。使用 ACR VPC 内网地址时，将 `REGISTRY` 换成实例提供的内网域名。[ACR 仓库说明](ACR.md)
 
 ## 2. 启动集群
 
@@ -74,4 +74,4 @@ curl -fsS --noproxy '*' --retry 10 --retry-connrefused --max-time 5 \
 docker exec "$NAME" journalctl -u "${CLUSTER}-admin.service" -n 50 --no-pager
 ```
 
-如果服务器本机访问正常而客户端超时，检查域名解析、防火墙及云安全组对 TCP `8000` 的放行范围。管理入口仅向可信设备开放。[局域网访问与 TLS](DOCKER.md#6-局域网访问) · [容器运维](DOCKER.md#9-运维)
+如果服务器本机访问正常而客户端超时，检查域名解析、防火墙及云安全组对 TCP `8000` 的放行范围。管理入口仅向可信设备开放。[服务访问与 TLS](../../DOCKER.md#6-服务访问与-tls) · [容器运维](../../DOCKER.md#9-运维)

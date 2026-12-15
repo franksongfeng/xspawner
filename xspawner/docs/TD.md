@@ -2,7 +2,7 @@
 
 ## 术语
 
-- **app（Web 应用程序）**：基于 XSPAWNER 框架的内部或外部 Web 应用程序。
+- **app（Web 应用程序）**：基于 XSpawner 的内部或外部 Web 应用程序。
   - 内部 app 随核心包提供，例如内置的 `administrator`。
   - 外部 app 位于 `XSPAWNER_APP_DIR` 指定的目录，以独立包加载，使用 `xspawner_apps` 命名空间。
   - 每个 app 提供一个服务类（继承 `Manager`），并可包含路由、测试和静态资源。
@@ -10,7 +10,7 @@
 - **service（服务）**：app 以某个 `id` 运行起来的实例，拥有独立的监听端口和 systemd 单元。根服务和各级子服务都是服务实例。
 - **root service（根服务）**：集群最上层的服务，下辖多级子服务。内置应用程序 `administrator`（`Administrator` 类）只支持根服务角色，使用 XSpawner 项目版本。
 - **child service（子服务）**：根服务以下的服务实例。子服务继承 `Manager`，可以继续管理自己的子服务；末端的叶子服务不登记子服务。
-- **cluster（集群）**：一个根服务和它管理的全部子服务。
+- **cluster（集群）**：一个根服务和它管理的全部子服务，共同运行在同一个容器中。
 
 ## 类层次
 
@@ -90,13 +90,13 @@ flowchart TD
 
 - 一个集群由根服务和它管理的多级子服务组成。子服务（含叶子服务）都继承 `Manager`；登记了自己的子服务的子服务可以继续管理它们，叶子服务则不登记子服务。
 - 箭头表示上级启动和停止下级服务。业务应用通常位于叶节点。
-- 同一局域网主机可运行多个集群，通过各自的根服务端口访问。
+- 同一宿主机可运行多个集群，通过各自的根服务端口访问。
 
 ### 子服务代理
 
 只有作为根服务运行的 `Manager` 子类可以使用 `ProxyHandler`，默认路由为 `/proxy/<child-id>/` 及其子路径。代理通过 `Manager.getPort(id)` 从当前服务的 `Children` 分组逐层查找登记记录，优先匹配较近的层，未找到时返回 `None`。SQLite 中已查到的端口按进程缓存，登记变更后重新查找。代理使用查到的端口，通过 HTTP 或 WebSocket 连接本机 `127.0.0.1`。
 
-同一集群的根服务和子服务运行在同一台主机，各用一个监听端口。根服务的 `getAddr()` 返回其局域网地址，例如 `http://192.168.1.10:8000`。子服务通过同一主机名和根服务端口访问，例如 `http://192.168.1.10:8000/proxy/demo/`。如果 `demo` 监听 `9001`，代理连接 `127.0.0.1:9001`。
+同一集群的根服务和子服务在同一个容器内使用各自的监听端口。根服务的 `getAddr()` 根据配置的协议、域名或 IP 和端口返回访问地址，例如 `http://192.168.1.10:8000`。子服务通过相同的域名或 IP 和根服务端口访问，例如 `http://192.168.1.10:8000/proxy/demo/`。如果 `demo` 监听 `9001`，代理连接 `127.0.0.1:9001`。
 
 父服务启动或热升级子服务时，通过 `parent_addr` 将根服务的地址写入子服务 systemd 单元的 `XSPAWNER_PARENT_ADDR`。子服务的 `getAddr()` 在根地址上追加 `/proxy/<id>`，返回值也用于 `POST /get_info` 的 `addr` 字段。任意层级的子服务都使用同样的一段代理前缀。管理进程间的健康检查使用回环地址。
 
@@ -188,7 +188,7 @@ XSPAWNER_CLUSTER=default /opt/venv/bin/python -u -m xspawner --id admin --app ad
 
 | 部署方式 | 示例入口 | 本地后端 |
 | --- | --- | --- |
-| 直接提供 HTTP | `http://192.168.1.10:8000/` | `http://127.0.0.1:8000/` |
+| 直接提供 HTTP | `http://192.168.1.10:8000/` | `http://127.0.0.1:9001/`（示例子服务） |
 | 根服务终止 TLS | `https://xspawner.lan:8000/` | 子服务仍使用如 `http://127.0.0.1:9001/` 的监听地址 |
 
 ### 容器部署
@@ -230,4 +230,4 @@ docker --context xspawner-prod logs xspawner-default-admin
 
 ### 状态输出样例
 
-[systemd 状态记录](service_status.txt) 展示 `systemctl show` 的字段和格式，内容仅作示例。
+[systemd 历史状态记录](service_status.txt) 展示 `systemctl show` 的字段和格式。当前容器部署的单元名为 `<cluster>-<id>.service` 和 `<cluster>-<id>.socket`。

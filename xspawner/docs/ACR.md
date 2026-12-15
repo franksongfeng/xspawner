@@ -1,4 +1,4 @@
-ACR 保存 XSpawner 应用镜像。用该镜像部署集群时，默认由内置根服务应用程序 `administrator`（`Administrator` 类）担任根服务。根服务提供管理入口 `/`，并通过 `/proxy/<id>/` 转发到已登记的子服务。根服务配置 TLS 后，两个入口共用同一个 HTTPS 地址和端口。[ACR 部署步骤](../../ACR_DEPLOY.md) · [HTTP 路由参考](PATH.md)
+ACR 保存 XSpawner 容器镜像。用该镜像部署集群时，默认由内置根服务应用程序 `administrator`（`Administrator` 类）担任根服务。根服务提供管理入口 `/`，并通过 `/proxy/<id>/` 转发到已登记的子服务。启用 TLS 并加载证书和私钥后，两个入口共用同一个 HTTPS 地址和端口。[从 ACR 部署](ACR_DEPLOY.md) · [手动发布镜像](ACR_PUSH.md) · [HTTP 路由参考](PATH.md)
 
 ## 1. 登录阿里云 Container Registry
 

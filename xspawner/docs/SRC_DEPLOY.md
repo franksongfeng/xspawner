@@ -16,7 +16,7 @@ LOCAL_IMAGE="xspawner:$VERSION"
 UBUNTU_VERSION=24.04 XSPAWNER_IMAGE="$LOCAL_IMAGE" XSPAWNER_PUSH=false ./deploy/build.sh
 ```
 
-构建需要访问 Ubuntu 基础镜像、APT 和 PyPI。如果下载受限，参见 [镜像加速与软件源配置](DOCKER.md#国内网络--docker-hub-不可达)。
+构建需要访问 Ubuntu 基础镜像、APT 和 PyPI。如果下载受限，参见[镜像加速与软件源配置](../../DOCKER.md#国内网络--docker-hub-不可达)。
 
 ## 2. 启动集群
 
@@ -54,4 +54,4 @@ curl -fsS --noproxy '*' --retry 10 --retry-connrefused --max-time 5 \
 docker exec "$NAME" journalctl -u "${CLUSTER}-admin.service" -n 50 --no-pager
 ```
 
-如果服务器本机访问正常而客户端超时，检查域名解析、防火墙及云安全组对 TCP `8000` 的放行范围。管理入口仅向可信设备开放。[局域网访问与 TLS](DOCKER.md#6-局域网访问) · [容器运维](DOCKER.md#9-运维)
+如果服务器本机访问正常而客户端超时，检查域名解析、防火墙及云安全组对 TCP `8000` 的放行范围。管理入口仅向可信设备开放。[服务访问与 TLS](../../DOCKER.md#6-服务访问与-tls) · [容器运维](../../DOCKER.md#9-运维)

@@ -4,7 +4,7 @@
 
 ## 1. 构建本地镜像
 
-从当前源码读取 `VERSION`，为本地镜像和 ACR 的 `lepli/xspawner` 镜像使用同一个标签。使用 ACR VPC 内网地址时，将 `REGISTRY` 换成实例提供的内网域名。[ACR 仓库说明](xspawner/docs/ACR.md)
+从当前源码读取 `VERSION`，为本地镜像和 ACR 的 `lepli/xspawner` 镜像使用同一个标签。使用 ACR VPC 内网地址时，将 `REGISTRY` 换成实例提供的内网域名。[ACR 仓库说明](ACR.md)
 
 ```bash
 VERSION=$(awk -F '"' '/^__version__ = / {print $2}' xspawner/__version__.py)
