@@ -76,6 +76,16 @@ class PostAsyncTimeoutTests(AsyncTestCase):
         self.assertEqual(client.fetch.call_args.kwargs.get("request_timeout"), 42)
 
     @gen_test
+    async def test_post_async_propagates_cancellation(self):
+        client = mock.Mock()
+        client.fetch = mock.AsyncMock(side_effect=xs.CancelledError())
+        with mock.patch.object(
+                xs.tornado.httpclient, "AsyncHTTPClient", return_value=client):
+            with self.assertRaises(xs.CancelledError):
+                await xs.postAsync("http://127.0.0.1:8000/get_info", {}, b"{}")
+        client.fetch.assert_awaited_once()
+
+    @gen_test
     async def test_post_json_passes_explicit_timeout(self):
         srv = object.__new__(xs.Manager)
         srv._logger = _NullLogger()

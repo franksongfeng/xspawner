@@ -2295,8 +2295,6 @@ async def postAsync(url, headers, body, timeout: float = HTTP_REQUEST_TIMEOUT):
             raise_error=False,        # 显式关闭：让下方 if res.code 生效
             request_timeout=timeout,
         )
-    except CancelledError:
-        raise Exception(f"postAsync {url}: CancelledError")
     except Exception as e:
         raise Exception(f"postAsync {url}: {type(e).__name__}: {e}")
 
