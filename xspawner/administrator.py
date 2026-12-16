@@ -494,9 +494,9 @@ class Administrator(Manager): # NOQA
         old_class = None
         child_addr = self.getLocalAddr(value.get("port"))
         try:
-            info = await self.postJson(
+            info = await _await_page_io(self.postJson(
                 "{}/get_info".format(child_addr), {},
-                timeout=UI_QUERY_TIMEOUT)
+                timeout=UI_QUERY_TIMEOUT))
             if isinstance(info, dict):
                 old_class = info.get("class")
         except Exception as e:
@@ -511,15 +511,16 @@ class Administrator(Manager): # NOQA
 
         put_info("正在上传应用源码并更新 {} ...".format(srv_id))
         try:
-            if not await self._install_app(
-                    source["content"], target_fname, {},
-                    validate=True, expected_class=old_class, install_dependencies=True):
+            installed = await _await_page_io(self._install_app(
+                source["content"], target_fname, {},
+                validate=True, expected_class=old_class, install_dependencies=True))
+            if not installed:
                 put_error(
                     "应用上传失败：新应用必须导出与当前服务相同的类名 {}".format(
                         old_class))
                 return
             put_info("应用已安装，正在热升级服务 {} ...".format(srv_id))
-            res = await self._upgrade_child(None, {"id": srv_id})
+            res = await _await_page_io(self._upgrade_child(None, {"id": srv_id}))
         except AppDependencyError as e:
             self.eLog(f"Could not install dependencies for {target_fname}: {e}")
             put_error(f"安装应用依赖失败：{e}")
@@ -771,6 +772,21 @@ class Administrator(Manager): # NOQA
 ##############################################################################
 # Functions
 ##############################################################################
+
+async def _await_page_io(operation):
+    """Run I/O in a Tornado task and raise its errors inside the page coroutine."""
+    async def run():
+        try:
+            return await operation, None
+        except Exception as error:
+            return None, error
+
+    # PyWebIO calls Future.result() before resuming the page coroutine.
+    result, error = await tornado.gen.convert_yielded(run())
+    if error is not None:
+        raise error
+    return result
+
 
 def _get_app_upload_target(source, expected_app=None):
     """获取传给安装器的规范文件名，ZIP 的应用名取自归档目录。"""

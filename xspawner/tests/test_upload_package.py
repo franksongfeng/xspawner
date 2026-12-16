@@ -12,12 +12,17 @@ import sys
 import tempfile
 import unittest
 import zipfile
+from datetime import timedelta
 from unittest import mock
 
 import xspawner.xspawner as xs
 import xspawner.misc as misc
 import xspawner.validation as validation
+from pywebio.session.coroutinebased import CoroutineBasedSession
+from tornado.gen import with_timeout
+from tornado.locks import Event
 from tornado.testing import AsyncTestCase, gen_test
+from tornado.util import TimeoutError
 
 from xspawner import administrator as admin
 
@@ -218,23 +223,45 @@ class UploadPackageTests(AsyncTestCase):
         ui["put_success"].assert_called_once()
         self.assertTrue(ui["put_info"].called)
 
-    async def run_upgrade_page(self, pip_error=None, zip_filename=None):
+    async def run_upgrade_session(self, srv, form):
+        done = Event()
+
+        async def target():
+            await xs.UiHandler.path_map["/upgrade"](srv)
+            done.set()
+
+        with mock.patch.multiple(admin, set_env=mock.DEFAULT, put_html=mock.DEFAULT,
+                                 put_info=mock.DEFAULT, put_error=mock.DEFAULT,
+                                 put_success=mock.DEFAULT, select=mock.DEFAULT,
+                                 file_upload=mock.DEFAULT,
+                                 input_group=mock.AsyncMock(return_value=form)) as ui:
+            session = CoroutineBasedSession(target, {})
+            try:
+                await with_timeout(timedelta(seconds=3), done.wait())
+            finally:
+                if not session.closed():
+                    session.close()
+        return ui
+
+    def upgrade_service_fixture(self):
         srv = _administrator()
+        srv._scheme = "http"
+        srv._ioloop = self.io_loop
         child = srv._config._replace(id="child", parent="admin", app="demo", port=8001)
         srv.getValues = mock.AsyncMock(return_value={"child-row": child._asdict()})
+        return srv
+
+    async def run_upgrade_page(self, pip_error=None, zip_filename=None):
+        srv = self.upgrade_service_fixture()
         srv.postJson = mock.AsyncMock(return_value={"class": "Demo"})
         srv._upgrade_child = mock.AsyncMock(return_value={"pid": 123})
         uploaded = b'# /// script\n# dependencies = ["pysmb"]\n# ///\nclass Demo: pass\n'
         if zip_filename is not None:
             uploaded = _zip_demo(uploaded)
         form = {"id": "child", "source": {"filename": zip_filename or "demo.py", "content": uploaded}}
-        with mock.patch.multiple(admin, set_env=mock.DEFAULT, put_html=mock.DEFAULT,
-                                 put_info=mock.DEFAULT, put_error=mock.DEFAULT,
-                                 put_success=mock.DEFAULT, select=mock.DEFAULT,
-                                 file_upload=mock.DEFAULT, input_group=mock.AsyncMock(return_value=form)) as ui, \
-                mock.patch.object(xs.subprocess, "run", side_effect=pip_error) as pip, \
+        with mock.patch.object(xs.subprocess, "run", side_effect=pip_error) as pip, \
                 mock.patch.object(xs, "_app_class_available", return_value=type("Demo", (), {})):
-            await xs.UiHandler.path_map["/upgrade"](srv)
+            ui = await self.run_upgrade_session(srv, form)
         self.assertEqual(pip.call_args.args[0], [
             xs.sys.executable, "-m", "pip", "install", "--no-input", "--", "pysmb"])
         return srv, ui
@@ -254,6 +281,40 @@ class UploadPackageTests(AsyncTestCase):
         self.assertTrue(os.path.isfile(os.path.join(self.tmp, "demo", "__init__.py")))
         ui["put_error"].assert_not_called()
         ui["put_success"].assert_called_once()
+
+    @gen_test
+    async def test_upgrade_page_retries_a_timed_out_probe_and_reports_new_pid(self):
+        srv = self.upgrade_service_fixture()
+        srv._install_app = mock.AsyncMock(return_value=True)
+        srv.postJson = mock.AsyncMock(side_effect=[
+            {"class": "Demo"},
+            TimeoutError(),
+            {"id": "child", "pid": 101},
+            {"id": "child", "pid": 202},
+        ])
+        form = {"id": "child", "source": {"filename": "demo.py", "content": b"class Demo: pass\n"}}
+        with mock.patch.object(xs, "upgrade_service", return_value=True) as restart, \
+                mock.patch.object(xs, "get_service_status",
+                                  return_value={"ActiveState": "active", "MainPID": "101"}):
+            ui = await self.run_upgrade_session(srv, form)
+
+        restart.assert_called_once()
+        self.assertEqual(srv.postJson.await_count, 4)
+        ui["put_error"].assert_not_called()
+        ui["put_success"].assert_called_once_with("服务 child 更新成功，新进程 PID: 202。")
+
+    @gen_test
+    async def test_upgrade_page_reports_restart_exception(self):
+        srv = self.upgrade_service_fixture()
+        srv._install_app = mock.AsyncMock(return_value=True)
+        srv.postJson = mock.AsyncMock(return_value={"class": "Demo"})
+        form = {"id": "child", "source": {"filename": "demo.py", "content": b"class Demo: pass\n"}}
+        with mock.patch.object(xs, "upgrade_service", side_effect=OSError("restart failed")), \
+                mock.patch.object(xs, "get_service_status", return_value={}):
+            ui = await self.run_upgrade_session(srv, form)
+
+        ui["put_error"].assert_called_once_with("更新失败: OSError: restart failed")
+        ui["put_success"].assert_not_called()
 
     def test_zip_upload_requires_zip_extension(self):
         content = _zip_demo("class Demo: pass\n")
