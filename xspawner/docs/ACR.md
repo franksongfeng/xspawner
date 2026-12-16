@@ -26,7 +26,7 @@ docker login --username "$ACR_USER" "$REGISTRY"
 在同一个 Bash 会话中将 `VERSION` 设为已发布的标签，再拉取镜像。
 
 ```bash
-VERSION=0.8.14
+VERSION=0.8.17
 IMAGE="$REGISTRY/lepli/xspawner:$VERSION"
 docker pull "$IMAGE"
 ```
@@ -36,7 +36,7 @@ docker pull "$IMAGE"
 将 `VERSION` 设为要发布的标签，并将 `LOCAL_IMAGE` 设为已经构建的本地镜像名或镜像 ID。
 
 ```bash
-VERSION=0.8.14
+VERSION=0.8.17
 LOCAL_IMAGE="xspawner:$VERSION"
 IMAGE="$REGISTRY/lepli/xspawner:$VERSION"
 docker tag "$LOCAL_IMAGE" "$IMAGE"
