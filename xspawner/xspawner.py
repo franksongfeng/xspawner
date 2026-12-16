@@ -65,6 +65,7 @@ from xspawner.store import open_database, config_to_dict, value_to_config, is_co
 from xspawner.store import set_store_logger
 from xspawner.store import get_service_values, get_sqlite_change_counters, list_tables
 from xspawner.service import open_service, close_service, get_service_status, upgrade_service # NOQA
+from xspawner.service import SERVICE_DIR, get_local_url, unit_name
 from xspawner.misc import getSSLContext, zip_folder, make_multipart_request, parse_reply, get_file_type, is_module_available, is_port_used, getWorkDir, get_similar_cls # NOQA
 from xspawner.misc import service_module_name
 from xspawner.validation import ( # NOQA
@@ -1456,6 +1457,38 @@ class Manager(Worker): # NOQA
         """Return the registered child configuration, or None."""
         record = (await self._child_records()).get(child_id)
         return record[1] if record else None
+
+    async def postParent(self, headers, body, timeout: float = HTTP_REQUEST_TIMEOUT):
+        """POST to the immediate parent's / route and return the parsed reply."""
+        parent_id = self._config.parent
+        if not parent_id:
+            raise RuntimeError("The root service has no parent")
+        if not is_valid_service_id(parent_id):
+            raise ValueError(f"Invalid parent service ID: {parent_id!r}")
+        socket_path = os.path.join(SERVICE_DIR, f"{unit_name(parent_id)}.socket")
+        with open(socket_path, encoding="utf-8") as socket_file:
+            listen = next((line[len("ListenStream="):].strip() for line in socket_file
+                           if line.startswith("ListenStream=")), "")
+        port = listen.rpartition(":")[2]
+        if not is_valid_port(port):
+            raise ValueError(f"Invalid listening port for parent service {parent_id!r}: {listen!r}")
+        port = int(port)
+        # Only the root port can use TLS. The socket file identifies the immediate parent.
+        root_addr = urlparse(os.environ.get("XSPAWNER_PARENT_ADDR", ""))
+        addr = get_local_url(port, use_ssl=(root_addr.scheme == "https" and root_addr.port == port))
+        return await postAsync(f"{addr}/", headers, body, timeout=timeout)
+
+    async def postChild(self, child_id, headers, body, timeout: float = HTTP_REQUEST_TIMEOUT):
+        """POST to a registered direct child's / route and return the parsed reply."""
+        if not is_valid_service_id(child_id):
+            raise ValueError(f"Invalid child service ID: {child_id!r}")
+        config = await self.getChildConfig(child_id)
+        if config is None:
+            raise LookupError(f"Child service {child_id!r} is not registered")
+        port = config["port"]
+        if not is_valid_port(port) or int(port) == self._config.port:
+            raise ValueError(f"Invalid port for child service {child_id!r}: {port!r}")
+        return await postAsync(f"{self.getLocalAddr(int(port))}/", headers, body, timeout=timeout)
 
     async def getPort(self, id: str) -> Optional[int]:
         """Find a registered descendant's port, preferring the nearest level."""

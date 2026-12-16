@@ -21,12 +21,13 @@ import tempfile
 import threading
 import unittest
 import zipfile
+from pathlib import Path
 from unittest import mock
 from uuid import UUID
 
 from tornado.testing import AsyncTestCase, gen_test
 
-from xspawner import validation
+from xspawner import service, validation
 from xspawner.constants import Config
 from xspawner.validation import (
     is_valid_app_name,
@@ -245,6 +246,48 @@ class WorkerAddressTests(unittest.TestCase):
             self.assertEqual((config.host, config.access), ("127.0.0.1", "127.0.0.1"))
             self.assertEqual((config.ssl, config.certfile, config.keyfile), (False, "", ""))
             self.assertNotIn("ssl_options", server.call_args.kwargs)
+
+
+@unittest.skipIf(xs is None, SKIP_REASON)
+class ManagerPostTests(AsyncTestCase):
+    @gen_test
+    async def test_post_parent_uses_immediate_parent_address(self):
+        headers = {"Content-Type": "application/json"}
+        body = b'{"message":"hello"}'
+        for parent, port, scheme in (("branch", 8100, "http"), ("admin", 8000, "https")):
+            with self.subTest(parent=parent), tempfile.TemporaryDirectory() as directory:
+                server = _bare_server(_make_config(id="leaf", parent=parent, port=8200))
+                unit = Path(directory) / f"{service.unit_name(parent)}.socket"
+                unit.write_text(service.generate_socket_file(_make_config(id=parent, port=port)))
+                with mock.patch.object(xs, "SERVICE_DIR", directory), \
+                        mock.patch.dict(os.environ, {"XSPAWNER_PARENT_ADDR": "https://example.com:8000"}), \
+                        mock.patch.object(xs, "postAsync", new_callable=mock.AsyncMock) as post:
+                    self.assertIs(await server.postParent(headers, body, timeout=5), post.return_value)
+                post.assert_awaited_once_with(f"{scheme}://127.0.0.1:{port}/", headers, body, timeout=5)
+
+    @gen_test
+    async def test_post_child_uses_registered_loopback_port(self):
+        server = _bare_server()
+        server.getValues = mock.AsyncMock(return_value={
+            "registered": _make_config(id="child", parent="admin", port="8100")._asdict(),
+        })
+        headers = {"Content-Type": "application/json"}
+        body = b'{}'
+        with mock.patch.object(xs, "postAsync", new_callable=mock.AsyncMock) as post:
+            self.assertIs(await server.postChild("child", headers, body), post.return_value)
+        post.assert_awaited_once_with(
+            "http://127.0.0.1:8100/", headers, body, timeout=xs.HTTP_REQUEST_TIMEOUT)
+
+    @gen_test
+    async def test_post_rejects_missing_parent_and_unregistered_child(self):
+        server = _bare_server()
+        server.getValues = mock.AsyncMock(return_value={})
+        with mock.patch.object(xs, "postAsync", new_callable=mock.AsyncMock) as post:
+            with self.assertRaises(RuntimeError):
+                await server.postParent({}, b'{}')
+            with self.assertRaises(LookupError):
+                await server.postChild("unknown", {}, b'{}')
+        post.assert_not_awaited()
 
 
 @unittest.skipIf(xs is None, SKIP_REASON)
