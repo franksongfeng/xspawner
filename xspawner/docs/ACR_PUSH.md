@@ -1,10 +1,10 @@
 # 推送 XSpawner 镜像到 ACR
 
-在装有 Docker 的 Linux 服务器上，进入要发布的 XSpawner 源码根目录。使用有 ACR 推送权限的账户。以下命令在同一个 Bash 会话中执行。
+在 Linux 服务器的 XSpawner 源码根目录执行以下命令，使用同一个 Bash 会话。服务器需要 Docker Engine 20.10+、Docker Buildx 和有推送权限的 ACR 账户。
 
 ## 1. 构建本地镜像
 
-从当前源码读取 `VERSION`，为本地镜像和 ACR 的 `lepli/xspawner` 镜像使用同一个标签。使用 ACR VPC 内网地址时，将 `REGISTRY` 换成实例提供的内网域名。[ACR 仓库说明](ACR.md)
+示例使用 Ubuntu 24.04。`VERSION` 取自当前源码，本地镜像和 ACR 镜像使用同一个版本标签。`REGISTRY` 按服务器所在的网络选择。[ACR 镜像仓库](ACR.md#1-选择仓库域名并登录)
 
 ```bash
 VERSION=$(awk -F '"' '/^__version__ = / {print $2}' xspawner/__version__.py)
@@ -12,7 +12,7 @@ LOCAL_IMAGE="xspawner:$VERSION"
 REGISTRY=crpi-m4bj6bz4tut6oeyx.cn-hangzhou.personal.cr.aliyuncs.com
 IMAGE="$REGISTRY/lepli/xspawner:$VERSION"
 
-docker build --build-arg UBUNTU_VERSION=24.04 -t "$LOCAL_IMAGE" .
+UBUNTU_VERSION=24.04 XSPAWNER_IMAGE="$LOCAL_IMAGE" XSPAWNER_PUSH=false bash deploy/build.sh
 ```
 
 ## 2. 登录 ACR
@@ -22,7 +22,7 @@ ACR_USER=franksongfeng
 docker login --username "$ACR_USER" "$REGISTRY"
 ```
 
-在 Docker 提示时输入 ACR 密码。
+将 `ACR_USER` 替换为有推送权限的账户名，在 Docker 提示时输入 ACR 访问凭证密码。
 
 ## 3. 打标签并推送
 
@@ -37,4 +37,4 @@ docker push "$IMAGE"
 docker buildx imagetools inspect "$IMAGE"
 ```
 
-确认远端摘要与 `docker push` 最后输出的 `digest` 一致，并记录版本标签、镜像架构和摘要。部署时将 `VERSION` 设为本次发布的标签，拉取后核对镜像架构与服务器匹配，摘要与发布记录一致。[从 ACR 部署](ACR_DEPLOY.md) · [从源码部署](SRC_DEPLOY.md)
+确认远端摘要与 `docker push` 最后输出的 `digest` 一致，并记录版本标签、镜像架构和摘要。部署时将 `VERSION` 设为本次发布的标签。[从 ACR 部署](ACR_DEPLOY.md)

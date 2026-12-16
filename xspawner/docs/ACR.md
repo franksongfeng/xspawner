@@ -1,52 +1,44 @@
-ACR 保存 XSpawner 容器镜像。用该镜像部署集群时，默认由内置根服务应用程序 `administrator`（`Administrator` 类）担任根服务。根服务提供管理入口 `/`，并通过 `/proxy/<id>/` 转发到已登记的子服务。启用 TLS 并加载证书和私钥后，两个入口共用同一个 HTTPS 地址和端口。[从 ACR 部署](ACR_DEPLOY.md) · [手动发布镜像](ACR_PUSH.md) · [HTTP 路由参考](PATH.md)
+# 阿里云 ACR 镜像仓库
 
-## 1. 登录阿里云 Container Registry
+XSpawner 的容器镜像存放在 ACR 的 `lepli/xspawner` 仓库。完整流程见[从 ACR 部署](ACR_DEPLOY.md)和[推送镜像到 ACR](ACR_PUSH.md)。
+
+## 1. 选择仓库域名并登录
+
+按客户端所在的网络设置 `REGISTRY`。在公网访问时使用公网域名，在可访问 ACR VPC 端点的 ECS 实例上可使用内网域名。后续镜像名称与登录命令使用同一个 `REGISTRY`。
+
+| 访问方式 | 仓库域名 |
+| --- | --- |
+| 公网 | `crpi-m4bj6bz4tut6oeyx.cn-hangzhou.personal.cr.aliyuncs.com` |
+| VPC 内网 | `crpi-m4bj6bz4tut6oeyx-vpc.cn-hangzhou.personal.cr.aliyuncs.com` |
 
 ```bash
-$ docker login --username=franksongfeng crpi-m4bj6bz4tut6oeyx.cn-hangzhou.personal.cr.aliyuncs.com
+REGISTRY=crpi-m4bj6bz4tut6oeyx.cn-hangzhou.personal.cr.aliyuncs.com
+ACR_USER=franksongfeng
+docker login --username "$ACR_USER" "$REGISTRY"
 ```
 
-用于登录的用户名为阿里云账号全名，密码为开通服务时设置的密码。
+将 `ACR_USER` 替换为有相应仓库权限的账户名，在 Docker 提示时输入 ACR 访问凭证密码。可在 ACR 的访问凭证页面修改密码。
 
-您可以在访问凭证页面修改凭证密码。
+使用 RAM 用户登录时，企业别名应避免使用半角句号（`.`）。
 
-注意：使用 RAM 用户（子账号）登录镜像仓库时，不支持企业别名带有英文半角句号（.）。
+## 2. 拉取镜像
 
-## 2. 从Registry中拉取镜像
+在同一个 Bash 会话中将 `VERSION` 设为已发布的标签，再拉取镜像。
 
 ```bash
-$ docker pull crpi-m4bj6bz4tut6oeyx.cn-hangzhou.personal.cr.aliyuncs.com/lepli/xspawner:[镜像版本号]
+VERSION=0.8.14
+IMAGE="$REGISTRY/lepli/xspawner:$VERSION"
+docker pull "$IMAGE"
 ```
 
-## 3. 将镜像推送到Registry
+## 3. 推送本地镜像
+
+将 `VERSION` 设为要发布的标签，并将 `LOCAL_IMAGE` 设为已经构建的本地镜像名或镜像 ID。
 
 ```bash
-$ docker login --username=franksongfeng crpi-m4bj6bz4tut6oeyx.cn-hangzhou.personal.cr.aliyuncs.com
-$ docker tag [ImageId] crpi-m4bj6bz4tut6oeyx.cn-hangzhou.personal.cr.aliyuncs.com/lepli/xspawner:[镜像版本号]
-$ docker push crpi-m4bj6bz4tut6oeyx.cn-hangzhou.personal.cr.aliyuncs.com/lepli/xspawner:[镜像版本号]
-```
-
-请根据实际镜像信息替换示例中的[ImageId]和[镜像版本号]参数。
-
-## 4. 选择合适的镜像仓库地址
-
-从ECS推送镜像时，可以选择使用镜像仓库内网地址。推送速度将得到提升并且将不会损耗您的公网流量。
-
-如果您使用的机器位于VPC网络，请使用 crpi-m4bj6bz4tut6oeyx-vpc.cn-hangzhou.personal.cr.aliyuncs.com 作为Registry的域名登录。
-
-## 5. 示例
-
-使用"docker tag"命令重命名镜像，并将它通过专有网络地址推送至Registry。
-
-```bash
-$ docker images
-REPOSITORY                                                         TAG                 IMAGE ID            CREATED             VIRTUAL SIZE
-registry.aliyuncs.com/acs/agent                                    0.7-dfb6816         37bb9c63c8b2        7 days ago          37.89 MB
-$ docker tag 37bb9c63c8b2 crpi-m4bj6bz4tut6oeyx-vpc.cn-hangzhou.personal.cr.aliyuncs.com/acs/agent:0.7-dfb6816
-```
-
-使用 "docker push" 命令将该镜像推送至远程。
-
-```bash
-$ docker push crpi-m4bj6bz4tut6oeyx-vpc.cn-hangzhou.personal.cr.aliyuncs.com/acs/agent:0.7-dfb6816
+VERSION=0.8.14
+LOCAL_IMAGE="xspawner:$VERSION"
+IMAGE="$REGISTRY/lepli/xspawner:$VERSION"
+docker tag "$LOCAL_IMAGE" "$IMAGE"
+docker push "$IMAGE"
 ```

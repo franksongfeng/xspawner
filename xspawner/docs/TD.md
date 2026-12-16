@@ -1,4 +1,4 @@
-# 技术文档
+# XSpawner 技术文档
 
 ## 术语
 
@@ -8,7 +8,7 @@
   - 每个 app 提供一个服务类（继承 `Manager`），并可包含路由、测试和静态资源。
   - `app` 指 Web 应用程序本身，而不是它的 Python 包或模块。
 - **service（服务）**：app 以某个 `id` 运行起来的实例，拥有独立的监听端口和 systemd 单元。根服务和各级子服务都是服务实例。
-- **root service（根服务）**：集群最上层的服务，下辖多级子服务。内置应用程序 `administrator`（`Administrator` 类）只支持根服务角色，使用 XSpawner 项目版本。
+- **root service（根服务）**：集群最上层的服务，管理各级子服务。默认应用为内置的 `administrator`（`Administrator` 类），默认实例 ID 为 `admin`。该应用只支持根服务角色，使用 XSpawner 项目版本。
 - **child service（子服务）**：根服务以下的服务实例。子服务继承 `Manager`，可以继续管理自己的子服务；末端的叶子服务不登记子服务。
 - **cluster（集群）**：一个根服务和它管理的全部子服务，共同运行在同一个容器中。
 
@@ -55,7 +55,7 @@ classDiagram
     }
 
     Workerable <|-- Worker
-    
+
     Worker <|-- Manager
 
     Manager <|-- Administrator
@@ -64,8 +64,8 @@ classDiagram
 
 - **Workerable** 定义应用或服务的基础接口。
 - **Worker** 实现 Web 请求调度和通用 Store 接口。
-- **Manager** 在 `Worker` 基础上提供子服务配置查询、端口查询和应用管理 API；应用服务通常直接继承它，叶子服务只是不登记子服务。
-- **Administrator** 是内置根服务应用程序 `administrator` 的实现类，由核心模块 `xspawner.administrator` 提供。它通过 `/proxy/<id>/` 代理已登记的子服务。[HTTP 路由参考](PATH.md)
+- **Manager** 在 `Worker` 基础上提供子服务配置查询、端口查询和应用管理 API。作为根服务运行时，`Manager` 子类也提供内置代理。
+- **Administrator** 继承 `Manager`，实现内置根服务应用 `administrator`，由核心模块 `xspawner.administrator` 提供。[HTTP 路由参考](PATH.md)
 
 `Worker` 和 `Manager` 是基类。服务实例由 `Administrator` 等具体子类创建。
 
@@ -77,7 +77,7 @@ flowchart TD
 
     a["a（叶子服务，业务应用）"]
     s2["s2（子服务，用户应用）"]
-    
+
     d["d（叶子服务，业务应用）"]
     e["e（叶子服务，业务应用）"]
 
@@ -88,23 +88,23 @@ flowchart TD
     s2 --> e
 ```
 
-- 一个集群由根服务和它管理的多级子服务组成。子服务（含叶子服务）都继承 `Manager`；登记了自己的子服务的子服务可以继续管理它们，叶子服务则不登记子服务。
+- 根服务和各级子服务在同一个容器内运行。每个子服务的应用类继承 `Manager`，可以继续登记并管理下一级服务。
 - 箭头表示上级启动和停止下级服务。业务应用通常位于叶节点。
 - 同一宿主机可运行多个集群，通过各自的根服务端口访问。
 
 ### 子服务代理
 
-只有作为根服务运行的 `Manager` 子类可以使用 `ProxyHandler`，默认路由为 `/proxy/<child-id>/` 及其子路径。代理通过 `Manager.getPort(id)` 从当前服务的 `Children` 分组逐层查找登记记录，优先匹配较近的层，未找到时返回 `None`。SQLite 中已查到的端口按进程缓存，登记变更后重新查找。代理使用查到的端口，通过 HTTP 或 WebSocket 连接本机 `127.0.0.1`。
+根服务通过 `ProxyHandler` 处理 `/proxy/<id>/` 及其子路径。`Manager.getPort(id)` 从根服务的 `Children` 分组逐层查找登记记录，优先匹配较近的层，未找到时返回 `None`。从 SQLite 查到的端口按进程缓存，登记变更后重新查找。代理使用查到的端口，通过 HTTP 或 WebSocket 连接 `127.0.0.1`。
 
 同一集群的根服务和子服务在同一个容器内使用各自的监听端口。根服务的 `getAddr()` 根据配置的协议、域名或 IP 和端口返回访问地址，例如 `http://192.168.1.10:8000`。子服务通过相同的域名或 IP 和根服务端口访问，例如 `http://192.168.1.10:8000/proxy/demo/`。如果 `demo` 监听 `9001`，代理连接 `127.0.0.1:9001`。
 
 父服务启动或热升级子服务时，通过 `parent_addr` 将根服务的地址写入子服务 systemd 单元的 `XSPAWNER_PARENT_ADDR`。子服务的 `getAddr()` 在根地址上追加 `/proxy/<id>`，返回值也用于 `POST /get_info` 的 `addr` 字段。任意层级的子服务都使用同样的一段代理前缀。管理进程间的健康检查使用回环地址。
 
-内置代理移除 `/proxy/<child-id>` 前缀，保留剩余路径和查询参数。例如，`/proxy/demo/items?tag=a` 转发为 `/items?tag=a`。访问子服务首页时，代理会将普通 GET 或 HEAD 请求从 `/proxy/demo` 重定向到 `/proxy/demo/`，使相对链接解析到子服务路径。子服务配置不存在时返回 `404`，无法连接上游时返回 `502`。
+例如，`/proxy/demo/items?tag=a` 转发为 `/items?tag=a`。请求方法、重定向和状态码见[根服务代理路由](PATH.md#根服务代理)。
 
 同一条路由处理普通 HTTP、SSE 和 WebSocket。SSE 在上游连接保持打开时逐块发送。WebSocket 由子服务校验来源并协商子协议，握手成功后在两端转发文本、二进制消息和关闭码。内置 HTTP 转发受所用 Tornado 版本的 HTTP/1.x 解析能力约束，例如 Tornado 6.4 对分块扩展和尾部字段的限制。
 
-### Store
+## Store
 
 每个服务实例在集群共享的 SQLite 数据库中使用独立的状态表 `t_<服务 ID>`。服务启动时先调用 `set_store_table(service_id)` 指定表名，再调用 `open_database(conn, app_module=...)` 初始化数据库并注册应用的 ORM 模型。
 
@@ -130,17 +130,17 @@ flowchart TD
 
 父服务用 `await self.addValue(str(uuid.uuid4()), child_config, "Children")` 登记子服务，其中 `child_config` 是配置字典，逻辑服务 ID 保存在 `child_config["id"]`。用 `await self.getValues(agg="Children")` 获取 `{UUID 字符串: 配置字典}`。`Manager` 提供子服务配置查询，可用 `await self.getChildConfig(child_id)` 或 `await self.getChildConfigs()`，前者按逻辑服务 ID 查找单条记录，后者返回以逻辑服务 ID 为键的字典。
 
-### 启停管理
+## 启停管理
 
-#### 容器内的服务进程入口
+### 容器内的服务进程入口
 
 根服务的启动脚本和各子服务的 systemd 单元都调用 `python -m xspawner`。下列命令展示容器内根服务的启动形式：
 
 ```bash
-XSPAWNER_CLUSTER=default /opt/venv/bin/python -u -m xspawner --id admin --app administrator --host localhost --port 8000 --access 0.0.0.0 --log --severity info
+XSPAWNER_CLUSTER=default /opt/venv/bin/python -u -m xspawner --id admin --app administrator --host 192.168.1.10 --port 8000 --access 0.0.0.0 --log --severity info
 ```
 
-#### 服务管理
+### 服务管理
 
 每个集群运行在独立容器内。容器内由 systemd 管理服务，实例对应的单元名为 `<cluster>-<id>.service` 和 `<cluster>-<id>.socket`。
 
@@ -161,7 +161,7 @@ XSPAWNER_CLUSTER=default /opt/venv/bin/python -u -m xspawner --id admin --app ad
 
 完整的容器模型、卷、备份与运维说明见 [容器部署指南](../../DOCKER.md)。
 
-##### 参数
+### 容器运行参数
 
 容器从启动环境读取集群和根服务的配置。下表列出 `docker run` 可传入的变量，脚本使用方式见[容器部署指南](../../DOCKER.md)。
 
@@ -184,16 +184,16 @@ XSPAWNER_CLUSTER=default /opt/venv/bin/python -u -m xspawner --id admin --app ad
 - `access` 是服务绑定的监听地址。`0.0.0.0` 监听所有 IPv4 接口，`127.0.0.1` 只监听回环接口。
 - `parent` 是父服务的实例 ID，根服务留空。
 - `log` 控制是否记录日志，`severity` 指定日志级别。
-- 根服务同时配置 `ssl`、`certfile` 和 `keyfile` 时，在根端口终止 TLS。客户端用同一域名或 IP 和端口访问根服务及其 `/proxy/<id>/`，证书须覆盖该域名或 IP。默认入口使用 HTTP。
+- 默认入口使用 HTTP。根服务启用 `ssl` 并加载 `certfile` 和 `keyfile` 后，在根端口终止 TLS。客户端用同一域名或 IP 和端口访问根服务及其 `/proxy/<id>/`，证书须覆盖该域名或 IP。[服务访问与 TLS](../../DOCKER.md#6-服务访问与-tls)
 
-| 部署方式 | 示例入口 | 本地后端 |
+| 根服务协议 | 根服务入口示例 | 子服务监听地址示例 |
 | --- | --- | --- |
-| 直接提供 HTTP | `http://192.168.1.10:8000/` | `http://127.0.0.1:9001/`（示例子服务） |
-| 根服务终止 TLS | `https://xspawner.lan:8000/` | 子服务仍使用如 `http://127.0.0.1:9001/` 的监听地址 |
+| HTTP | `http://192.168.1.10:8000/` | `http://127.0.0.1:9001/` |
+| HTTPS | `https://xspawner.com:8000/` | `http://127.0.0.1:9001/` |
 
-### 容器部署
+## 容器部署
 
-[Dockerfile](../../Dockerfile) 构建应用镜像。[入口脚本](../../docker/entrypoint.sh) 生成根服务的 systemd 单元，按 SQLite 登记重建各级子服务的单元，然后让 systemd 作为容器的 PID 1 运行。完整命令和卷的使用方式见[容器部署指南](../../DOCKER.md)。
+镜像通过 [Dockerfile](../../Dockerfile) 构建。容器的[入口脚本](../../docker/entrypoint.sh)生成根服务的 systemd 单元，按 SQLite 登记重建各级子服务的单元，然后让 systemd 作为容器的 PID 1 运行。完整流程见[从源码部署](SRC_DEPLOY.md)和[从 ACR 部署](ACR_DEPLOY.md)。
 
 在宿主机上执行以下命令部署默认集群，直接通过 HTTP 访问 8000 端口。
 
@@ -224,10 +224,10 @@ docker --context xspawner-prod ps --filter label=xspawner.managed=true
 docker --context xspawner-prod logs xspawner-default-admin
 ```
 
-### 未来
-- Auth：完善服务的鉴权和权限
+## 未来
 
+- 完善服务的身份认证和权限控制。
 
-### 状态输出样例
+## 状态输出样例
 
 [systemd 历史状态记录](service_status.txt) 展示 `systemctl show` 的字段和格式。当前容器部署的单元名为 `<cluster>-<id>.service` 和 `<cluster>-<id>.socket`。

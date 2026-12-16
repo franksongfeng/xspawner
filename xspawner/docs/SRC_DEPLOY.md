@@ -1,6 +1,6 @@
 # 从源码部署 XSpawner 集群
 
-本指南在 Linux 服务器上从 GitHub 源码构建镜像并首次部署。服务器需要可用的 Docker Engine 20.10+、Git、`curl` 和空闲的 TCP `8000` 端口。以下命令在服务器的同一个 Bash 会话中执行。[从 ACR 部署](ACR_DEPLOY.md) · [手动发布镜像](ACR_PUSH.md)
+在 Linux 服务器上从 GitHub 获取源码、构建镜像并启动集群。服务器需要 Docker Engine 20.10+、Git、`curl` 和空闲的 TCP `8000` 端口。以下命令在服务器的同一个 Bash 会话中执行。[从 ACR 部署](ACR_DEPLOY.md) · [推送镜像到 ACR](ACR_PUSH.md)
 
 ## 1. 构建镜像
 
@@ -20,10 +20,11 @@ UBUNTU_VERSION=24.04 XSPAWNER_IMAGE="$LOCAL_IMAGE" XSPAWNER_PUSH=false ./deploy/
 
 ## 2. 启动集群
 
-使用刚构建的版本标签。示例集群为 `default`，根服务在 `xspawner.com:8000` 提供 HTTPS。`CERTFILE` 和 `KEYFILE` 为服务器上可读的证书链和私钥文件的绝对路径。证书须覆盖 `xspawner.com`。
+使用刚构建的镜像启动集群。示例集群为 `default`，根服务实例 ID 为 `admin`。将 `HOST` 设为客户端访问的域名，将 `CERTFILE` 和 `KEYFILE` 设为宿主机上可读的证书链和私钥的绝对路径。证书须覆盖 `HOST`。
 
 ```bash
 CLUSTER=default
+ROOT_ID=admin
 NAME="xspawner-${CLUSTER}-admin"
 ACCESS=0.0.0.0
 HOST=xspawner.com
@@ -31,12 +32,12 @@ ROOT_PORT=8000
 CERTFILE=/etc/ssl/certs/xspawner.com.crt
 KEYFILE=/etc/ssl/private/xspawner.com.key
 
-XSPAWNER_IMAGE="$LOCAL_IMAGE" XSPAWNER_PULL=false XSPAWNER_ACCESS="$ACCESS" \
+XSPAWNER_IMAGE="$LOCAL_IMAGE" XSPAWNER_PULL=false XSPAWNER_ID="$ROOT_ID" XSPAWNER_ACCESS="$ACCESS" \
     XSPAWNER_SSL=true XSPAWNER_CERTFILE="$CERTFILE" XSPAWNER_KEYFILE="$KEYFILE" \
     ./deploy/cluster.sh "$CLUSTER" "$HOST" "$ROOT_PORT"
 ```
 
-脚本以只读方式挂载证书链和私钥，将命名卷 `xspawner-default-data` 和 `xspawner-default-apps` 分别挂载到容器的 `/data` 和 `/opt/xspawner/user-apps`。如果同名容器已存在，脚本会替换容器并继续使用这两个卷。
+证书链和私钥以只读方式挂载。脚本将数据卷和应用卷分别挂载到 `/data` 和 `/opt/xspawner/user-apps`。重建已有集群时，脚本会替换同名容器并沿用这两个卷。[持久化与备份](../../DOCKER.md#8-持久化与备份)
 
 ## 3. 验证并访问
 
@@ -48,10 +49,10 @@ curl -fsS --noproxy '*' --retry 10 --retry-connrefused --max-time 5 \
     -o /dev/null -w 'HTTP %{http_code}\n' "https://$HOST:$ROOT_PORT/"
 ```
 
-服务器本机返回 `HTTP 200` 后，从受信任的客户端打开 [https://xspawner.com:8000/](https://xspawner.com:8000/)。若服务器本机验证失败，可检查根服务日志。
+服务器本机返回 `HTTP 200` 后，从可信客户端打开 `https://<HOST>:<ROOT_PORT>/`。如果本机验证失败，查看根服务日志。
 
 ```bash
-docker exec "$NAME" journalctl -u "${CLUSTER}-admin.service" -n 50 --no-pager
+docker exec "$NAME" journalctl -u "${CLUSTER}-${ROOT_ID}.service" -n 50 --no-pager
 ```
 
 如果服务器本机访问正常而客户端超时，检查域名解析、防火墙及云安全组对 TCP `8000` 的放行范围。管理入口仅向可信设备开放。[服务访问与 TLS](../../DOCKER.md#6-服务访问与-tls) · [容器运维](../../DOCKER.md#9-运维)

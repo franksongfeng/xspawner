@@ -1,12 +1,12 @@
 # HTTP 路由参考
 
-内置根服务应用程序 `administrator` 的类是 `Administrator`，由核心模块 `xspawner.administrator` 提供。它继承 `Manager`，后者继承 `Worker`。`Worker` 和 `Manager` 是基类，服务实例由具体子类创建。下表按实现类列出项目内置路由。应用可以注册额外的 API 和页面，已加载应用的路由会在实例启动时挂载。
+下表按实现类列出内置 API 和页面。`administrator` 是默认根服务应用，实例 ID 默认为 `admin`，由 `Administrator` 类实现。用户应用可以注册额外的 API 和页面，服务启动时挂载应用路由。[类层次](TD.md#类层次)
 
 根服务的入口为 `<scheme>://<host>:<port>/`。默认使用 `http`。启用 TLS 并加载证书和私钥后，由根服务终止 TLS，客户端使用 `https` 访问根服务和子服务代理。调用子服务的路由时，将路径接在根服务地址的 `/proxy/<id>` 后。[服务访问与 TLS](../../DOCKER.md#6-服务访问与-tls)
 
 ## Worker
 
-| Path | HTTP 方法 | 用途 |
+| 路径 | HTTP 方法 | 用途 |
 | --- | --- | --- |
 | `/` | GET | 默认首页。加载了自定义首页时，由该页面处理。 |
 | `/ping` | GET | 检查服务是否响应，返回 `pong`。 |
@@ -18,21 +18,21 @@
 
 ## 根服务代理
 
-只有作为根服务运行的 `Manager` 子类提供内置代理，默认是 `Administrator`。内置 `Administrator` 只支持根服务角色。
+根服务运行 `Manager` 子类时提供内置代理，默认使用 `Administrator`。客户端通过根服务上的 `/proxy/<id>/` 访问任意层级的已登记子服务，`id` 是目标服务的逻辑 ID。
 
-| Path | HTTP 方法 | 用途 |
+| 路径 | HTTP 方法 | 用途 |
 | --- | --- | --- |
 | `/proxy/<id>`、`/proxy/<id>/<path>` | GET、POST、PUT、DELETE、PATCH、HEAD、OPTIONS | 按 ID 查找并转发到服务树中的子服务。GET 支持 WebSocket 升级。也可转发 SSE。 |
 
-代理会去掉当前一级 `/proxy/<id>` 前缀，并保留后续路径和查询参数。访问子服务首页的普通 GET 或 HEAD 请求会重定向到带末尾斜杠的路径。未登记的子服务返回 `404`，无法连接子服务时返回 `502`。
+代理去掉 `/proxy/<id>` 前缀，并保留后续路径和查询参数。访问子服务首页的普通 GET 或 HEAD 请求会重定向到带末尾斜杠的路径。未登记的子服务返回 `404`，无法连接子服务时返回 `502`。[子服务代理实现](TD.md#子服务代理)
 
 例如，`GET /proxy/demo/ping` 请求 `demo` 的 `/ping`。即使 `job` 是 `demo` 的子服务，外部仍直接使用根服务上的 `GET /proxy/job/ping`。
 
 ## Manager
 
-以下 API 由 Manager 实现，Administrator 也可以处理。
+以下 API 由 `Manager` 实现，`Administrator` 通过继承提供同样的 API。
 
-| Path | HTTP 方法 | 请求参数和用途 |
+| 路径 | HTTP 方法 | 请求参数和用途 |
 | --- | --- | --- |
 | `/get_children` | GET、POST、OPTIONS | 无业务参数。返回当前实例登记的子服务 ID 列表。 |
 | `/start_child` | GET、POST、OPTIONS | 用 `id` 启动已登记的子服务。创建子服务时用 POST 提交完整的 `Config` JSON。 |
@@ -54,7 +54,7 @@
 
 以下路由是根 `Administrator` 的 PyWebIO 页面。浏览器用 GET 加载页面，再在同一路径发起 WebSocket 升级，表单提交和页面交互通过 WebSocket 会话处理。
 
-| Path | HTTP 方法 | 用途 |
+| 路径 | HTTP 方法 | 用途 |
 | --- | --- | --- |
 | `/` | GET | 管理首页，列出根服务及其直接登记的子服务。 |
 | `/start` | GET | 打开启动服务页面，可上传应用并创建子服务。 |
