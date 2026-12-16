@@ -193,8 +193,9 @@ class UploadPackageTests(AsyncTestCase):
         }
         demo_class = type("Demo", (), {"__module__": "xspawner_apps.demo"})
         with mock.patch.multiple(admin, set_env=mock.DEFAULT, put_html=mock.DEFAULT,
-                                 put_error=mock.DEFAULT, put_success=mock.DEFAULT,
-                                 input=mock.DEFAULT, select=mock.DEFAULT, textarea=mock.DEFAULT,
+                                 put_info=mock.DEFAULT, put_error=mock.DEFAULT,
+                                 put_success=mock.DEFAULT, input=mock.DEFAULT,
+                                 select=mock.DEFAULT, textarea=mock.DEFAULT,
                                  file_upload=mock.DEFAULT, input_group=mock.AsyncMock(return_value=form)) as ui, \
                 mock.patch.object(admin, "is_port_used", return_value=False), \
                 mock.patch.object(admin, "_get_app_class", return_value=demo_class) as load_class, \
@@ -215,6 +216,7 @@ class UploadPackageTests(AsyncTestCase):
         self.assertTrue(os.path.isfile(os.path.join(self.tmp, "demo", "__init__.py")))
         ui["put_error"].assert_not_called()
         ui["put_success"].assert_called_once()
+        self.assertTrue(ui["put_info"].called)
 
     async def run_upgrade_page(self, pip_error=None, zip_filename=None):
         srv = _administrator()

@@ -1764,7 +1764,9 @@ class Manager(Worker): # NOQA
         old_pid = _service_pid(get_service_status(child_id))
 
         parent_addr = self._child_proxy_base()
-        if not upgrade_service(child_config, parent_addr):
+        # upgrade_service 内部是同步 systemd 操作，放进线程池避免阻塞事件循环。
+        if not await self._ioloop.run_in_executor(
+                None, upgrade_service, child_config, parent_addr):
             self.eLog(f"Failed to upgrade child {child_id}")
             return False
 
@@ -2228,11 +2230,16 @@ class Manager(Worker): # NOQA
         if os.path.isdir(test_dir):
             await tornado.gen.sleep(1)
             if is_port_used(data["port"]):
-                # run unittest
-                loader = unittest.TestLoader()
-                suite = loader.discover(start_dir=test_dir, top_level_dir=test_dir)
-                runner = unittest.TextTestRunner(failfast=True)
-                result = runner.run(suite)
+                def run_tests():
+                    loader = unittest.TestLoader()
+                    suite = loader.discover(start_dir=test_dir, top_level_dir=test_dir)
+                    runner = unittest.TextTestRunner(failfast=True)
+                    return runner.run(suite)
+
+                # 在线程池里跑 unittest：同步测试会阻塞 Tornado 事件循环，
+                # 使 PyWebIO 页面在整个测试期间无法渲染任何输出。
+                loop = tornado.ioloop.IOLoop.current()
+                result = await loop.run_in_executor(None, run_tests)
                 self.iLog("unittest result {}".format(result))
                 if result.errors or result.failures:
                     self.eLog("unittest upon service {}={} failed.".format(data["app"], data["id"]))

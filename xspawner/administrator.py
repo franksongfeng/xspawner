@@ -357,6 +357,7 @@ class Administrator(Manager): # NOQA
             return
         stem = os.path.splitext(target_fname)[0]
 
+        put_info("正在上传并安装应用 {} ...".format(stem))
         try:
             uploaded = await self._install_app(
                 source["content"], target_fname, {}, validate=True, install_dependencies=True)
@@ -396,6 +397,7 @@ class Administrator(Manager): # NOQA
             additional=additional_raw,
         )._asdict()
 
+        put_info("应用已安装，正在启动服务 {} (端口 {}) ...".format(srvname, srvport))
         res = await self._start_child(None, child_config)
 
         if res:
@@ -403,6 +405,7 @@ class Administrator(Manager): # NOQA
             os.environ["SERVER"] = self.getLocalAddr(srvport)
 
             # check unittest
+            put_info("服务已启动，正在运行应用测试 ...")
             if not await self._test_child(None, child_config):
                 put_error("Unittest failed!")
                 if is_port_used(srvport):
@@ -515,6 +518,7 @@ class Administrator(Manager): # NOQA
                     "应用上传失败：新应用必须导出与当前服务相同的类名 {}".format(
                         old_class))
                 return
+            put_info("应用已安装，正在热升级服务 {} ...".format(srv_id))
             res = await self._upgrade_child(None, {"id": srv_id})
         except AppDependencyError as e:
             self.eLog(f"Could not install dependencies for {target_fname}: {e}")
