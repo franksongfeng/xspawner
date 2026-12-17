@@ -13,7 +13,7 @@
 
 - **一个集群 = 一个容器**。根服务和它管理的所有子服务都在同一个容器内，由容器里的 systemd 管理。每个服务有独立的 service 和 socket 单元。
 - **服务树**：根服务下辖多级子服务。子服务的类继承 `Manager`，可以继续管理自己的子服务；叶子服务不登记子服务。
-- **默认根服务应用程序**是内置的 `administrator`（`Administrator` 类，只支持根服务角色），默认实例 ID 为 `admin`。它在同一端口提供管理页面和 `/proxy/<id>/`，启用 TLS 并加载证书和私钥后，由根服务终止 TLS。[HTTP 路由参考](xspawner/docs/PATH.md)
+- **默认根服务应用程序**是内置的 `administrator`（`Administrator` 类，只支持根服务角色），默认实例 ID 为 `admin`。它在同一端口提供管理首页 `/admin` 和子服务代理 `/proxy/<id>/`，启用 TLS 并加载证书和私钥后，由根服务终止 TLS。[HTTP 路由参考](xspawner/docs/PATH.md)
 - **同一镜像可供多个集群使用**。域名或 IP、集群名、根服务实例 ID 和端口在 `docker run` 时通过环境变量传入。
 - 全部用 `docker build` / `docker run` 完成，不使用 Docker Compose。
 - 基础系统默认是 **Ubuntu 20.04 / Python 3.8**，也可构建 **Ubuntu 24.04 / Python 3.12** 镜像。
@@ -59,7 +59,7 @@ chmod +x deploy/*.sh
 访问：
 
 ```
-http://192.168.1.10:8000/
+http://192.168.1.10:8000/admin
 ```
 
 xspawner 容器的构建与启动参数如下。
@@ -321,7 +321,7 @@ sudo systemctl restart docker
 ./deploy/cluster.sh cluster2 192.168.1.10 9000
 ```
 
-根服务的默认实例 ID 是 `admin`，可以用 `XSPAWNER_ID` 覆盖。两个集群分别使用 `http://192.168.1.10:8000/` 和 `http://192.168.1.10:9000/`。
+根服务的默认实例 ID 是 `admin`，可以用 `XSPAWNER_ID` 覆盖。两个集群的管理首页分别为 `http://192.168.1.10:8000/admin` 和 `http://192.168.1.10:9000/admin`。
 
 | 资源 | 命名 |
 |---|---|
@@ -338,7 +338,7 @@ sudo systemctl restart docker
 
 ## 6. 服务访问与 TLS
 
-客户端使用部署时指定的 IP 或域名和端口访问根服务，例如 `http://192.168.1.10:8000/`。部署脚本让根服务默认监听 `0.0.0.0`，子服务只监听 `127.0.0.1`，各自使用独立端口。
+客户端使用部署时指定的 IP 或域名和端口访问管理首页，例如 `http://192.168.1.10:8000/admin`。部署脚本让根服务默认监听 `0.0.0.0`，子服务只监听 `127.0.0.1`，各自使用独立端口。
 
 根服务和子服务在同一台主机上监听不同端口。客户端使用同一个主机名和根服务端口。例如，访问 `http://192.168.1.10:8000/proxy/demo/ping` 时，根服务通过回环接口将请求转发到 `demo` 监听端口上的 `/ping`。只有作为根服务运行的 `Manager` 子类提供内置代理，所有层级的子服务都通过一个 `/proxy/<id>/` 前缀访问。子服务的 `getAddr()` 与 `POST /get_info` 的 `addr` 字段提供同一代理地址。内置代理支持 HTTP、SSE 和 WebSocket。详见[子服务代理](xspawner/docs/TD.md#子服务代理)。
 
@@ -351,7 +351,7 @@ XSPAWNER_KEYFILE=/srv/xspawner/tls/privkey.pem \
     ./deploy/cluster.sh default xspawner.lan 8000
 ```
 
-根服务终止 TLS。客户端通过 `<scheme>://<host>:<port>/` 访问根服务，通过 `<scheme>://<host>:<port>/proxy/<id>` 访问子服务。`<host>` 可以是域名或 IP。启用 TLS 时，证书须覆盖客户端使用的域名或 IP，两种入口均使用 HTTPS。根服务到子服务的 HTTP、SSE 和 WebSocket 连接均使用回环接口。直接用 `docker run` 部署时，自行挂载文件并把这两个环境变量设为容器内路径。
+根服务终止 TLS。客户端通过 `<scheme>://<host>:<port>/admin` 访问管理首页，通过 `<scheme>://<host>:<port>/proxy/<id>/` 访问子服务首页。`<host>` 可以是域名或 IP。启用 TLS 时，证书须覆盖客户端使用的域名或 IP，两种入口均使用 HTTPS。根服务到子服务的 HTTP、SSE 和 WebSocket 连接均使用回环接口。直接用 `docker run` 部署时，自行挂载文件并把这两个环境变量设为容器内路径。
 
 ## 7. 环境变量
 

@@ -186,10 +186,10 @@ XSPAWNER_CLUSTER=default /opt/venv/bin/python -u -m xspawner --id admin --app ad
 - `log` 控制是否记录日志，`severity` 指定日志级别。
 - 默认入口使用 HTTP。根服务启用 `ssl` 并加载 `certfile` 和 `keyfile` 后，在根端口终止 TLS。客户端用同一域名或 IP 和端口访问根服务及其 `/proxy/<id>/`，证书须覆盖该域名或 IP。[服务访问与 TLS](../../DOCKER.md#6-服务访问与-tls)
 
-| 根服务协议 | 根服务入口示例 | 子服务监听地址示例 |
+| 根服务协议 | Administrator 管理首页示例 | 子服务监听地址示例 |
 | --- | --- | --- |
-| HTTP | `http://192.168.1.10:8000/` | `http://127.0.0.1:9001/` |
-| HTTPS | `https://xspawner.com:8000/` | `http://127.0.0.1:9001/` |
+| HTTP | `http://192.168.1.10:8000/admin` | `http://127.0.0.1:9001/` |
+| HTTPS | `https://xspawner.com:8000/admin` | `http://127.0.0.1:9001/` |
 
 ## 容器部署
 

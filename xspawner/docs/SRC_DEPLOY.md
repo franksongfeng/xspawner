@@ -46,10 +46,10 @@ XSPAWNER_IMAGE="$LOCAL_IMAGE" XSPAWNER_PULL=false XSPAWNER_ID="$ROOT_ID" XSPAWNE
 ```bash
 curl -fsS --noproxy '*' --retry 10 --retry-connrefused --max-time 5 \
     --resolve "$HOST:$ROOT_PORT:127.0.0.1" \
-    -o /dev/null -w 'HTTP %{http_code}\n' "https://$HOST:$ROOT_PORT/"
+    -o /dev/null -w 'HTTP %{http_code}\n' "https://$HOST:$ROOT_PORT/admin"
 ```
 
-服务器本机返回 `HTTP 200` 后，从可信客户端打开 `https://<HOST>:<ROOT_PORT>/`。如果本机验证失败，查看根服务日志。
+服务器本机返回 `HTTP 200` 后，从可信客户端打开 `https://<HOST>:<ROOT_PORT>/admin`。如果本机验证失败，查看根服务日志。
 
 ```bash
 docker exec "$NAME" journalctl -u "${CLUSTER}-${ROOT_ID}.service" -n 50 --no-pager

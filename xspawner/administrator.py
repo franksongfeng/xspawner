@@ -45,6 +45,8 @@ from xspawner.validation import is_valid_app_name, RESERVED_APP_NAMES
 # Constants
 ##############################################################################
 
+ADMIN_HOME_PATH = "/admin"
+
 # UI 查询子服务元数据（/get_info、/get_config）的超时（秒）。
 # 子服务可能已停止/失联，不能因为一次查询让整个首页卡住。
 UI_QUERY_TIMEOUT = 5
@@ -150,7 +152,7 @@ class Administrator(Manager): # NOQA
             put_code(text, language='text')
 
 
-    @UiHandler.route("/")
+    @UiHandler.route(ADMIN_HOME_PATH)
     @config(theme="yeti")
     async def _(self):
         set_env(title="首页", output_animation=False)
@@ -181,7 +183,7 @@ class Administrator(Manager): # NOQA
             "vsn":  self.getVersion(),
             "pid":  self.getPid(),
             "time": self.getPidTime(),
-            "addr": display_addr(self.getAddr()),
+            "addr": display_addr(f"{self.getAddr()}{ADMIN_HOME_PATH}"),
         })
 
         # 子服务信息并发查询：某个子服务已停止/失联时只影响它自己那行，
@@ -236,6 +238,10 @@ class Administrator(Manager): # NOQA
             id_display = f'{_esc(srv_id)}' if is_main else _esc(srv_id)
 
             addr = r.get("addr")
+            if addr == "-":
+                address_link = put_text("-")
+            else:
+                address_link = put_link(addr, url=addr if is_main else f"{addr}/")
 
             table.append([
                 put_html(id_display),
@@ -253,7 +259,7 @@ class Administrator(Manager): # NOQA
                     small=True, outline=True,
                     onclick=lambda _v, s=srv_id: self._show_status_popup(s),
                 ),
-                put_link(addr, url="{}/".format(addr)) if isinstance(addr, str) and addr.strip() and addr != "-" else put_text("-")
+                address_link,
             ])
 
         put_table(table)
@@ -432,7 +438,7 @@ class Administrator(Manager): # NOQA
         children = sorted(await self.getChildConfigs())
         if not children:
             put_info("当前没有已登记的子服务可更新。")
-            put_link("返回首页", url="./")
+            put_link("返回首页", url=f".{ADMIN_HOME_PATH}")
             return
 
         data = await input_group(
