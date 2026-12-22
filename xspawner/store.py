@@ -430,11 +430,11 @@ class Store(models.Model, metaclass=IdentifiedModel):
     @classmethod
     async def getValues(cls, agg=None) -> dict:
         """按 agg 返回键值，默认只返回 agg 为 None 的记录。"""
-        _logger.info(f"getValues BEG table={cls._meta.db_table}")
+        _logger.debug(f"getValues BEG table={cls._meta.db_table}")
         try:
             models = await cls.filter(agg=agg)
             rt = {m.id: m.value for m in models}
-            _logger.info(f"getValues END {len(rt)}")
+            _logger.debug(f"getValues END {len(rt)}")
             return rt
         except Exception as e:
             _logger.error(f"getValues EXP: {e}")
@@ -443,16 +443,16 @@ class Store(models.Model, metaclass=IdentifiedModel):
     @classmethod
     async def getValue(cls, id: str):
         """取一个键的值。"""
-        _logger.info(f"getValue BEG id={id}")
+        _logger.debug(f"getValue BEG id={id}")
         if not id:
             _logger.warning("getValue: empty id")
             return None
         try:
             model = await cls.get_or_none(id=id)
             if model is None:
-                _logger.info(f"getValue END {id} no-hit")
+                _logger.debug(f"getValue END {id} no-hit")
                 return None
-            _logger.info(f"getValue END {id} type={type(model.value).__name__}")
+            _logger.debug(f"getValue END {id} type={type(model.value).__name__}")
             return model.value
         except Exception as e:
             _logger.error(f"getValue EXP {id}: {e}")
@@ -468,7 +468,7 @@ class Store(models.Model, metaclass=IdentifiedModel):
     @classmethod
     async def addValue(cls, id: str, value, agg=None) -> bool:
         """新增一个键值；键已存在时不覆盖并返回 False。"""
-        _logger.info(f"addValue BEG id={id} type={type(value).__name__}")
+        _logger.debug(f"addValue BEG id={id} type={type(value).__name__}")
         if not id:
             _logger.warning("addValue: empty id")
             return False
@@ -478,7 +478,7 @@ class Store(models.Model, metaclass=IdentifiedModel):
                 value=value,
                 agg=agg,
             )
-            _logger.info(f"addValue END {id} created")
+            _logger.debug(f"addValue END {id} created")
             return True
         except Exception as e:
             _logger.error(f"addValue EXP {id}: {e}")
@@ -487,16 +487,16 @@ class Store(models.Model, metaclass=IdentifiedModel):
     @classmethod
     async def updateValue(cls, id: str, value) -> bool:
         """更新已有键的值，键不存在时返回 False。"""
-        _logger.info(f"updateValue BEG id={id} type={type(value).__name__}")
+        _logger.debug(f"updateValue BEG id={id} type={type(value).__name__}")
         if not id:
             _logger.warning("updateValue: empty id")
             return False
         try:
             updated = await cls.filter(id=id).update(value=value)
             if not updated:
-                _logger.info(f"updateValue END {id} no-hit")
+                _logger.debug(f"updateValue END {id} no-hit")
                 return False
-            _logger.info(f"updateValue END {id} updated")
+            _logger.debug(f"updateValue END {id} updated")
             return True
         except Exception as e:
             _logger.error(f"updateValue EXP {id}: {e}")
@@ -505,16 +505,16 @@ class Store(models.Model, metaclass=IdentifiedModel):
     @classmethod
     async def delValue(cls, id: str) -> bool:
         """删除一个键值。"""
-        _logger.info(f"delValue BEG id={id}")
+        _logger.debug(f"delValue BEG id={id}")
         if not id:
             _logger.warning("delValue: empty id")
             return False
         try:
             deleted = await cls.filter(id=id).delete()
             if not deleted:
-                _logger.info(f"delValue END {id} no-hit")
+                _logger.debug(f"delValue END {id} no-hit")
                 return False
-            _logger.info(f"delValue END {id} deleted")
+            _logger.debug(f"delValue END {id} deleted")
             return True
         except Exception as e:
             _logger.error(f"delValue EXP {id}: {e}")

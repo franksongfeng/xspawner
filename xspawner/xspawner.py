@@ -1238,23 +1238,23 @@ class Worker(Workerable):
         self.iLog("stop END")
 
     def getAddr(self):
-        self.iLog("getAddr BEG")
+        self.dLog("getAddr BEG")
         config = self._config
         parent_addr = os.environ.get("XSPAWNER_PARENT_ADDR") if config.parent else ""
         if parent_addr:
             addr = ProxyHandler.child_addr(parent_addr, config.id)
         else:
             addr = f"{self._scheme}://{config.host}:{config.port}"
-        self.iLog(f"getAddr END {addr}")
+        self.dLog(f"getAddr END {addr}")
         return addr
 
     def getLocalAddr(self, port=None):
-        self.iLog(f"getLocalAddr BEG {port}")
+        self.dLog(f"getLocalAddr BEG {port}")
         config = self._config
         port = config.port if port is None else port
         scheme = self._scheme if port == config.port else "http"
         addr = f"{scheme}://{LOOPBACK_HOST}:{port}"
-        self.iLog("getLocalAddr END")
+        self.dLog("getLocalAddr END")
         return addr
 
     def getPid(self):
