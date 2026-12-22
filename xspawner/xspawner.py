@@ -1458,8 +1458,8 @@ class Manager(Worker): # NOQA
         record = (await self._child_records()).get(child_id)
         return record[1] if record else None
 
-    async def postParent(self, headers, body, timeout: float = HTTP_REQUEST_TIMEOUT):
-        """POST to the immediate parent's / route and return the parsed reply."""
+    async def postParent(self, path, header, body):
+        """POST to a route on the immediate parent and return the parsed reply."""
         parent_id = self._config.parent
         if not parent_id:
             raise RuntimeError("The root service has no parent")
@@ -1476,10 +1476,10 @@ class Manager(Worker): # NOQA
         # Only the root port can use TLS. The socket file identifies the immediate parent.
         root_addr = urlparse(os.environ.get("XSPAWNER_PARENT_ADDR", ""))
         addr = get_local_url(port, use_ssl=(root_addr.scheme == "https" and root_addr.port == port))
-        return await postAsync(f"{addr}/", headers, body, timeout=timeout)
+        return await postAsync(f"{addr}/{path.lstrip('/')}", header, body)
 
-    async def postChild(self, child_id, headers, body, timeout: float = HTTP_REQUEST_TIMEOUT):
-        """POST to a registered direct child's / route and return the parsed reply."""
+    async def postChild(self, child_id, path, header, body):
+        """POST to a route on a registered direct child and return the parsed reply."""
         if not is_valid_service_id(child_id):
             raise ValueError(f"Invalid child service ID: {child_id!r}")
         config = await self.getChildConfig(child_id)
@@ -1488,7 +1488,8 @@ class Manager(Worker): # NOQA
         port = config["port"]
         if not is_valid_port(port) or int(port) == self._config.port:
             raise ValueError(f"Invalid port for child service {child_id!r}: {port!r}")
-        return await postAsync(f"{self.getLocalAddr(int(port))}/", headers, body, timeout=timeout)
+        addr = self.getLocalAddr(int(port))
+        return await postAsync(f"{addr}/{path.lstrip('/')}", header, body)
 
     async def getPort(self, id: str) -> Optional[int]:
         """Find a registered descendant's port, preferring the nearest level."""

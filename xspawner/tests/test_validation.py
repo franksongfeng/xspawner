@@ -254,7 +254,10 @@ class ManagerPostTests(AsyncTestCase):
     async def test_post_parent_uses_immediate_parent_address(self):
         headers = {"Content-Type": "application/json"}
         body = b'{"message":"hello"}'
-        for parent, port, scheme in (("branch", 8100, "http"), ("admin", 8000, "https")):
+        for parent, port, scheme, path in (
+            ("branch", 8100, "http", "/notify"),
+            ("admin", 8000, "https", "/"),
+        ):
             with self.subTest(parent=parent), tempfile.TemporaryDirectory() as directory:
                 server = _bare_server(_make_config(id="leaf", parent=parent, port=8200))
                 unit = Path(directory) / f"{service.unit_name(parent)}.socket"
@@ -262,8 +265,8 @@ class ManagerPostTests(AsyncTestCase):
                 with mock.patch.object(xs, "SERVICE_DIR", directory), \
                         mock.patch.dict(os.environ, {"XSPAWNER_PARENT_ADDR": "https://example.com:8000"}), \
                         mock.patch.object(xs, "postAsync", new_callable=mock.AsyncMock) as post:
-                    self.assertIs(await server.postParent(headers, body, timeout=5), post.return_value)
-                post.assert_awaited_once_with(f"{scheme}://127.0.0.1:{port}/", headers, body, timeout=5)
+                    self.assertIs(await server.postParent(path, headers, body), post.return_value)
+                post.assert_awaited_once_with(f"{scheme}://127.0.0.1:{port}{path}", headers, body)
 
     @gen_test
     async def test_post_child_uses_registered_loopback_port(self):
@@ -271,12 +274,13 @@ class ManagerPostTests(AsyncTestCase):
         server.getValues = mock.AsyncMock(return_value={
             "registered": _make_config(id="child", parent="admin", port="8100")._asdict(),
         })
-        headers = {"Content-Type": "application/json"}
-        body = b'{}'
+        headers = {"Content-Type": "text/plain", "X-Test": "child"}
+        body = b"ready"
         with mock.patch.object(xs, "postAsync", new_callable=mock.AsyncMock) as post:
-            self.assertIs(await server.postChild("child", headers, body), post.return_value)
+            self.assertIs(
+                await server.postChild("child", "status?full=1", headers, body), post.return_value)
         post.assert_awaited_once_with(
-            "http://127.0.0.1:8100/", headers, body, timeout=xs.HTTP_REQUEST_TIMEOUT)
+            "http://127.0.0.1:8100/status?full=1", headers, body)
 
     @gen_test
     async def test_post_rejects_missing_parent_and_unregistered_child(self):
@@ -284,9 +288,9 @@ class ManagerPostTests(AsyncTestCase):
         server.getValues = mock.AsyncMock(return_value={})
         with mock.patch.object(xs, "postAsync", new_callable=mock.AsyncMock) as post:
             with self.assertRaises(RuntimeError):
-                await server.postParent({}, b'{}')
+                await server.postParent("/", {}, b'{}')
             with self.assertRaises(LookupError):
-                await server.postChild("unknown", {}, b'{}')
+                await server.postChild("unknown", "/", {}, b'{}')
         post.assert_not_awaited()
 
 
