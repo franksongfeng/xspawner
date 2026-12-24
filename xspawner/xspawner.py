@@ -1458,6 +1458,18 @@ class Manager(Worker): # NOQA
         record = (await self._child_records()).get(child_id)
         return record[1] if record else None
 
+    async def _brother_records(self):
+        parent_id = self._config.parent
+        if not parent_id:
+            return {}
+        records = await self._child_records(parent_id)
+        records.pop(self._config.id, None)
+        return records
+
+    async def getBrothers(self):
+        """Return IDs of other services registered under the same parent."""
+        return list(await self._brother_records())
+
     async def postParent(self, path, header, body):
         """POST to a route on the immediate parent and return the parsed reply."""
         parent_id = self._config.parent
@@ -1483,11 +1495,22 @@ class Manager(Worker): # NOQA
         if not is_valid_service_id(child_id):
             raise ValueError(f"Invalid child service ID: {child_id!r}")
         config = await self.getChildConfig(child_id)
+        return await self._post_related_service("child", child_id, config, path, header, body)
+
+    async def postBrother(self, brother_id, path, header, body):
+        """POST to a route on a registered sibling and return the parsed reply."""
+        if not is_valid_service_id(brother_id):
+            raise ValueError(f"Invalid brother service ID: {brother_id!r}")
+        record = (await self._brother_records()).get(brother_id)
+        config = record[1] if record else None
+        return await self._post_related_service("brother", brother_id, config, path, header, body)
+
+    async def _post_related_service(self, relation, service_id, config, path, header, body):
         if config is None:
-            raise LookupError(f"Child service {child_id!r} is not registered")
+            raise LookupError(f"{relation.capitalize()} service {service_id!r} is not registered")
         port = config["port"]
         if not is_valid_port(port) or int(port) == self._config.port:
-            raise ValueError(f"Invalid port for child service {child_id!r}: {port!r}")
+            raise ValueError(f"Invalid port for {relation} service {service_id!r}: {port!r}")
         addr = self.getLocalAddr(int(port))
         return await postAsync(f"{addr}/{path.lstrip('/')}", header, body)
 

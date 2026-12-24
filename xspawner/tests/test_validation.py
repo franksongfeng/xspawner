@@ -293,6 +293,57 @@ class ManagerPostTests(AsyncTestCase):
                 await server.postChild("unknown", "/", {}, b'{}')
         post.assert_not_awaited()
 
+    @gen_test
+    async def test_brothers_use_registrations_from_the_immediate_parent(self):
+        leaf = _make_config(id="leaf", parent="branch", port=8200)
+        server = _bare_server(leaf)
+        records = {
+            "self-row": leaf._asdict(),
+            "peer-row": leaf._replace(id="peer", port="8201")._asdict(),
+            "another-row": leaf._replace(id="another", port=8202)._asdict(),
+            "other-parent": leaf._replace(id="other", parent="admin")._asdict(),
+        }
+        headers = {"Content-Type": "text/plain"}
+        body = b"hello"
+        with mock.patch.object(xs, "get_service_values", new=mock.AsyncMock(return_value=records)) as read, \
+                mock.patch.object(xs, "postAsync", new_callable=mock.AsyncMock) as post:
+            self.assertCountEqual(await server.getBrothers(), ["peer", "another"])
+            self.assertIs(
+                await server.postBrother("peer", "/notify?full=1", headers, body), post.return_value)
+        self.assertEqual(read.await_args_list, [mock.call("branch", xs.CHILDREN_AGG)] * 2)
+        post.assert_awaited_once_with("http://127.0.0.1:8201/notify?full=1", headers, body)
+
+    @gen_test
+    async def test_post_brother_rejects_ineligible_targets(self):
+        leaf = _make_config(id="leaf", parent="branch", port=8200)
+        server = _bare_server(leaf)
+        records = {
+            "self-row": leaf._asdict(),
+            "other-parent": leaf._replace(id="other", parent="admin", port=8201)._asdict(),
+            "invalid-port": leaf._replace(id="bad-port", port=0)._asdict(),
+            "own-port": leaf._replace(id="same-port")._asdict(),
+        }
+        with mock.patch.object(xs, "get_service_values", new=mock.AsyncMock(return_value=records)), \
+                mock.patch.object(xs, "postAsync", new_callable=mock.AsyncMock) as post:
+            for brother_id in ("leaf", "other", "unknown"):
+                with self.subTest(brother_id=brother_id), self.assertRaises(LookupError):
+                    await server.postBrother(brother_id, "/", {}, b"{}")
+            for brother_id in ("../peer", "bad-port", "same-port"):
+                with self.subTest(brother_id=brother_id), self.assertRaises(ValueError):
+                    await server.postBrother(brother_id, "/", {}, b"{}")
+        post.assert_not_awaited()
+
+    @gen_test
+    async def test_root_has_no_brothers(self):
+        server = _bare_server()
+        with mock.patch.object(server, "_child_records", new_callable=mock.AsyncMock) as read, \
+                mock.patch.object(xs, "postAsync", new_callable=mock.AsyncMock) as post:
+            self.assertEqual(await server.getBrothers(), [])
+            with self.assertRaises(LookupError):
+                await server.postBrother("peer", "/", {}, b"{}")
+        read.assert_not_awaited()
+        post.assert_not_awaited()
+
 
 @unittest.skipIf(xs is None, SKIP_REASON)
 class StartChildTests(AsyncTestCase):
