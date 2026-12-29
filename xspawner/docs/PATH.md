@@ -16,9 +16,9 @@
 
 内置 `Administrator` 的管理首页和 `/get_info` 的 `vsn` 显示 XSpawner 项目版本。其他服务显示各自应用的版本，应用未声明版本时返回 `undefined`。
 
-## 根服务代理
+## Manager 子服务代理
 
-根服务运行 `Manager` 子类时提供内置代理，默认使用 `Administrator`。客户端通过根服务上的 `/proxy/<id>/` 访问任意层级的已登记子服务，`id` 是目标服务的逻辑 ID。
+所有 `Manager` 子类都提供内置代理，包括根服务和子级服务。每个 `Manager` 的 `/proxy/<id>/` 在自己的子服务树内查找已登记的目标，`id` 是目标服务的逻辑 ID。默认根服务使用 `Administrator`，它的代理覆盖整个集群的子服务。
 
 | 路径 | HTTP 方法 | 用途 |
 | --- | --- | --- |
@@ -26,7 +26,7 @@
 
 代理去掉 `/proxy/<id>` 前缀，并保留后续路径和查询参数。访问子服务首页的普通 GET 或 HEAD 请求会重定向到带末尾斜杠的路径。未登记的子服务返回 `404`，无法连接子服务时返回 `502`。[子服务代理实现](TD.md#子服务代理)
 
-例如，`GET /proxy/demo/ping` 请求 `demo` 的 `/ping`。即使 `job` 是 `demo` 的子服务，外部仍直接使用根服务上的 `GET /proxy/job/ping`。
+例如，根服务上的 `GET /proxy/demo/ping` 请求 `demo` 的 `/ping`。如果 `demo` 是 `Manager` 且登记了子服务 `job`，可以从根服务直接请求 `GET /proxy/job/ping`，也可以通过 `GET /proxy/demo/proxy/job/ping` 使用 `demo` 的代理。
 
 ## Manager
 

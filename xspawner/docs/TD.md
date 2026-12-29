@@ -64,7 +64,7 @@ classDiagram
 
 - **Workerable** 定义应用或服务的基础接口。
 - **Worker** 实现 Web 请求调度和通用 Store 接口。
-- **Manager** 在 `Worker` 基础上提供子服务配置查询、端口查询和应用管理 API。作为根服务运行时，`Manager` 子类也提供内置代理。
+- **Manager** 在 `Worker` 基础上提供子服务配置查询、端口查询、应用管理 API 和内置代理。
 - **Administrator** 继承 `Manager`，实现内置根服务应用 `administrator`，由核心模块 `xspawner.administrator` 提供。[HTTP 路由参考](PATH.md)
 
 `Worker` 和 `Manager` 是基类。服务实例由 `Administrator` 等具体子类创建。
@@ -94,13 +94,13 @@ flowchart TD
 
 ### 子服务代理
 
-根服务通过 `ProxyHandler` 处理 `/proxy/<id>/` 及其子路径。`Manager.getPort(id)` 从根服务的 `Children` 分组逐层查找登记记录，优先匹配较近的层，未找到时返回 `None`。从 SQLite 查到的端口按进程缓存，登记变更后重新查找。代理使用查到的端口，通过 HTTP 或 WebSocket 连接 `127.0.0.1`。
+每个 `Manager` 通过 `ProxyHandler` 处理 `/proxy/<id>/` 及其子路径。`Manager.getPort(id)` 从当前实例的 `Children` 分组逐层查找登记记录，优先匹配较近的层，未找到时返回 `None`。从 SQLite 查到的端口按进程缓存，登记变更后重新查找。代理使用查到的端口，通过 HTTP 或 WebSocket 连接 `127.0.0.1`。
 
 同一集群的根服务和子服务在同一个容器内使用各自的监听端口。根服务的 `getAddr()` 根据配置的协议、域名或 IP 和端口返回访问地址，例如 `http://192.168.1.10:8000`。子服务通过相同的域名或 IP 和根服务端口访问，例如 `http://192.168.1.10:8000/proxy/demo/`。如果 `demo` 监听 `9001`，代理连接 `127.0.0.1:9001`。
 
 父服务启动或热升级子服务时，通过 `parent_addr` 将根服务的地址写入子服务 systemd 单元的 `XSPAWNER_PARENT_ADDR`。子服务的 `getAddr()` 在根地址上追加 `/proxy/<id>`，返回值也用于 `POST /get_info` 的 `addr` 字段。任意层级的子服务都使用同样的一段代理前缀。管理进程间的健康检查使用回环地址。
 
-例如，`/proxy/demo/items?tag=a` 转发为 `/items?tag=a`。请求方法、重定向和状态码见[根服务代理路由](PATH.md#根服务代理)。
+例如，`/proxy/demo/items?tag=a` 转发为 `/items?tag=a`。请求方法、重定向和状态码见 [Manager 子服务代理路由](PATH.md#manager-子服务代理)。
 
 同一条路由处理普通 HTTP、SSE 和 WebSocket。SSE 在上游连接保持打开时逐块发送。WebSocket 由子服务校验来源并协商子协议，握手成功后在两端转发文本、二进制消息和关闭码。内置 HTTP 转发受所用 Tornado 版本的 HTTP/1.x 解析能力约束，例如 Tornado 6.4 对分块扩展和尾部字段的限制。
 

@@ -80,6 +80,8 @@ class DerivedProxyTestManager(ProxyTestManager):
 
 
 class ProxyTests(AsyncHTTPTestCase):
+    manager_config = _make_config()
+
     def get_app(self):
         self.continue_stream = Event()
         self.stream_closed = Event()
@@ -87,7 +89,7 @@ class ProxyTests(AsyncHTTPTestCase):
         with mock.patch("xspawner.xspawner.Log"), \
                 mock.patch("xspawner.xspawner.set_store_logger"), \
                 mock.patch("xspawner.xspawner.tornado.httpserver.HTTPServer") as server:
-            self.manager = DerivedProxyTestManager(config=_make_config())
+            self.manager = DerivedProxyTestManager(config=self.manager_config)
         app = server.call_args.args[0]
         app.add_handlers(r".*", [
             (r"/upstream", Upstream),
@@ -101,7 +103,7 @@ class ProxyTests(AsyncHTTPTestCase):
 
     def setUp(self):
         super().setUp()
-        config = _make_config(id="child", parent="admin", port=self.get_http_port())
+        config = _make_config(id="child", parent=self.manager_config.id, port=self.get_http_port())
         self.child_config = config._asdict()
         self.manager.getValues = mock.AsyncMock(return_value={
             "57a809ad-e3ff-4ec2-95c8-c79c18156043": self.child_config,
@@ -276,6 +278,5 @@ class WorkerProxyTests(AsyncHTTPTestCase):
         self.assertEqual(self.fetch("/custom-proxy/job/ping").code, 404)
 
 
-class ChildManagerProxyTests(WorkerProxyTests):
-    service_class = ProxyTestManager
-    config = _make_config(id="child", parent="admin")
+class ChildManagerProxyTests(ProxyTests):
+    manager_config = _make_config(id="manager", parent="admin")

@@ -609,7 +609,7 @@ class ProxyHandler(tornado.websocket.WebSocketHandler):
 
     async def _proxy(self, srv_id, rest):
         manager = self.settings.get("proxy_manager")
-        if not isinstance(manager, Manager) or manager.getConfig().parent:
+        if not isinstance(manager, Manager):
             raise tornado.web.HTTPError(404)
 
         headers = self.request.headers
@@ -964,7 +964,7 @@ class Worker(Workerable):
         if config.app != ADMINISTRATOR:
             static_dir = os.path.abspath(RES_DIR_TEMP.format(config.app))
             handlers.append((r"/static/(.*)", ResourceHandler, {"path": static_dir}))
-        proxy_manager = self if isinstance(self, Manager) and not config.parent else None
+        proxy_manager = self if isinstance(self, Manager) else None
         if proxy_manager is not None:
             handlers.append((ProxyHandler.PREFIX + r"/([^/]+)/?(.*)", ProxyHandler))
         # start http server
