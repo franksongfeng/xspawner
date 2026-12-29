@@ -9,7 +9,7 @@
 - **Full Python Stack** — Build both the front end and back end in pure Python.
 - **Class as a Service (CaaS)** — Define each service as an independent class so you can organize, reuse, and manage it separately.
 - **Simple Lifecycle Management** — Manage service creation, startup, and shutdown based on service dependencies.
-- **Proxy Support** — Terminate TLS at the root service using a configured certificate and private key. Proxy HTTP, Server-Sent Events (SSE), and WebSocket traffic to registered child services at any depth in the cluster.
+- **Proxy Support** — Every `Manager`, including the root service, can forward HTTP, Server-Sent Events (SSE), and WebSocket traffic to registered descendants in its own service tree. The root service can terminate TLS using a configured certificate and private key.
 - **Asynchronous Programming** — Use Tornado coroutines for high-performance asynchronous processing.
 - **Database Support** — Store data in SQLite through Tortoise ORM. Use the deployment backup script to copy the cluster database and app files to the host.
 

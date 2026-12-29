@@ -34,7 +34,11 @@ classDiagram
     class Manager {
         getChildConfig
         getChildConfigs
+        getBrothers
         getPort
+        postParent
+        postChild
+        postBrother
         _start_child
         _upgrade_child
         _stop_child
@@ -64,7 +68,7 @@ classDiagram
 
 - **Workerable** 定义应用或服务的基础接口。
 - **Worker** 实现 Web 请求调度和通用 Store 接口。
-- **Manager** 在 `Worker` 基础上提供子服务配置查询、端口查询、应用管理 API 和内置代理。
+- **Manager** 在 `Worker` 基础上提供子服务配置查询、端口查询、应用管理 API、内置代理和集群内服务间调用。
 - **Administrator** 继承 `Manager`，实现内置根服务应用 `administrator`，由核心模块 `xspawner.administrator` 提供。[HTTP 路由参考](PATH.md)
 
 `Worker` 和 `Manager` 是基类。服务实例由 `Administrator` 等具体子类创建。
@@ -98,11 +102,33 @@ flowchart TD
 
 同一集群的根服务和子服务在同一个容器内使用各自的监听端口。根服务的 `getAddr()` 根据配置的协议、域名或 IP 和端口返回访问地址，例如 `http://192.168.1.10:8000`。子服务通过相同的域名或 IP 和根服务端口访问，例如 `http://192.168.1.10:8000/proxy/demo/`。如果 `demo` 监听 `9001`，代理连接 `127.0.0.1:9001`。
 
-父服务启动或热升级子服务时，通过 `parent_addr` 将根服务的地址写入子服务 systemd 单元的 `XSPAWNER_PARENT_ADDR`。子服务的 `getAddr()` 在根地址上追加 `/proxy/<id>`，返回值也用于 `POST /get_info` 的 `addr` 字段。任意层级的子服务都使用同样的一段代理前缀。管理进程间的健康检查使用回环地址。
+父服务启动或热升级子服务时，通过 `parent_addr` 将根服务的地址写入子服务 systemd 单元的 `XSPAWNER_PARENT_ADDR`。子服务的 `getAddr()` 返回根地址加 `/proxy/<id>`，`POST /get_info` 的 `addr` 字段也使用这个地址。客户端还可以通过 `/proxy/<id1>/proxy/<id2>/` 使用子级 `Manager` 的代理。管理进程间的健康检查使用回环地址。
 
 例如，`/proxy/demo/items?tag=a` 转发为 `/items?tag=a`。请求方法、重定向和状态码见 [Manager 子服务代理路由](PATH.md#manager-子服务代理)。
 
 同一条路由处理普通 HTTP、SSE 和 WebSocket。SSE 在上游连接保持打开时逐块发送。WebSocket 由子服务校验来源并协商子协议，握手成功后在两端转发文本、二进制消息和关闭码。内置 HTTP 转发受所用 Tornado 版本的 HTTP/1.x 解析能力约束，例如 Tornado 6.4 对分块扩展和尾部字段的限制。
+
+### 集群内服务间调用
+
+`Manager` 应用可通过以下异步方法查询或直接调用集群内的关联服务。POST 方法通过目标服务的回环端口发送请求，并返回解析后的响应。
+
+| 方法 | 行为 |
+| --- | --- |
+| `await self.getBrothers()` | 返回同一父服务下登记的其他服务 ID。根服务返回 `[]`。 |
+| `await self.postParent(path, header, body)` | 向直接父服务发送 POST。父服务是启用 TLS 的根服务时使用 HTTPS。根服务调用此方法会抛出 `RuntimeError`。 |
+| `await self.postChild(child_id, path, header, body)` | 按 ID 向已登记的直接子服务发送 POST。目标未登记时抛出 `LookupError`。 |
+| `await self.postBrother(brother_id, path, header, body)` | 按 ID 向同一父服务下登记的其他服务发送 POST。目标未登记时抛出 `LookupError`。 |
+
+`path` 可带查询参数。`header` 是 HTTP 请求头，`body` 是已经编码的请求体。以下示例向已登记的同级服务 `peer` 发送 JSON。
+
+```python
+reply = await self.postBrother(
+    "peer",
+    "/notify?full=1",
+    {"Content-Type": "application/json"},
+    b'{"event":"ready"}',
+)
+```
 
 ## Store
 
@@ -183,7 +209,7 @@ XSPAWNER_CLUSTER=default /opt/venv/bin/python -u -m xspawner --id admin --app ad
 - `host` 是服务配置的主机名或 IP，`port` 是服务监听端口。根服务使用 `host` 生成对外地址。
 - `access` 是服务绑定的监听地址。`0.0.0.0` 监听所有 IPv4 接口，`127.0.0.1` 只监听回环接口。
 - `parent` 是父服务的实例 ID，根服务留空。
-- `log` 控制是否记录日志，`severity` 指定日志级别。
+- 入口脚本根据 `XSPAWNER_LOG` 设置 `--log`，其值保存在 `Config.log` 中。服务始终初始化文件日志，`severity` 指定日志级别。
 - 默认入口使用 HTTP。根服务启用 `ssl` 并加载 `certfile` 和 `keyfile` 后，在根端口终止 TLS。客户端用同一域名或 IP 和端口访问根服务及其 `/proxy/<id>/`，证书须覆盖该域名或 IP。[服务访问与 TLS](../../DOCKER.md#6-服务访问与-tls)
 
 | 根服务协议 | Administrator 管理首页示例 | 子服务监听地址示例 |

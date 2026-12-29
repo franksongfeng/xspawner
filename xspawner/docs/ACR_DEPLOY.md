@@ -4,10 +4,10 @@
 
 ## 1. 登录并拉取镜像
 
-将 `VERSION` 设为实际已发布的标签，按服务器所在的网络选择 `REGISTRY`，并将 `ACR_USER` 替换为有拉取权限的账户名。[ACR 镜像仓库](ACR.md#1-选择仓库域名并登录)
+选择 ACR 中实际已发布的 `0.8.20` 或更高版本。本指南使用从 `0.8.20` 起提供的 `/admin` 管理首页。按服务器所在的网络选择 `REGISTRY`，并将 `ACR_USER` 替换为有拉取权限的账户名。[ACR 镜像仓库](ACR.md#1-选择仓库域名并登录)
 
 ```bash
-VERSION=0.8.17
+read -r -p '已发布的 ACR 镜像标签 ' VERSION
 REGISTRY=crpi-m4bj6bz4tut6oeyx.cn-hangzhou.personal.cr.aliyuncs.com
 IMAGE="$REGISTRY/lepli/xspawner:$VERSION"
 ACR_USER=franksongfeng

@@ -26,17 +26,17 @@ docker login --username "$ACR_USER" "$REGISTRY"
 在同一个 Bash 会话中将 `VERSION` 设为已发布的标签，再拉取镜像。
 
 ```bash
-VERSION=0.8.17
+read -r -p '已发布的 ACR 镜像标签 ' VERSION
 IMAGE="$REGISTRY/lepli/xspawner:$VERSION"
 docker pull "$IMAGE"
 ```
 
 ## 3. 推送本地镜像
 
-将 `VERSION` 设为要发布的标签，并将 `LOCAL_IMAGE` 设为已经构建的本地镜像名或镜像 ID。
+在源码根目录的同一个 Bash 会话中，从源码读取版本标签。`LOCAL_IMAGE` 应指向已构建的同版本镜像。[构建并推送镜像](ACR_PUSH.md)
 
 ```bash
-VERSION=0.8.17
+VERSION=$(awk -F '"' '/^__version__ = / {print $2}' xspawner/__version__.py)
 LOCAL_IMAGE="xspawner:$VERSION"
 IMAGE="$REGISTRY/lepli/xspawner:$VERSION"
 docker tag "$LOCAL_IMAGE" "$IMAGE"

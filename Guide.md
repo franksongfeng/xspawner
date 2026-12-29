@@ -9,7 +9,7 @@
 - **全 Python 技术栈** — 使用纯 Python 开发前端和后端。
 - **类即服务（Class as a Service，CaaS）** — 将每个服务定义为独立的类，便于单独组织、复用和管理。
 - **简化生命周期管理** — 根据服务依赖关系管理创建、启动和停止。
-- **代理支持** — 在根服务使用配置的证书和私钥终止 TLS。将 HTTP、SSE 和 WebSocket 流量转发到集群中任意层级的已登记子服务。
+- **代理支持** — 根级和子级 `Manager` 都能将 HTTP、SSE 和 WebSocket 请求转发到各自子服务树中已登记的服务。根服务可使用配置的证书和私钥终止 TLS。
 - **异步编程** — 使用 Tornado 协程进行高性能异步处理。
 - **数据库支持** — 通过 Tortoise ORM 将数据存入 SQLite。使用备份脚本将集群数据库和应用文件复制到宿主机。
 
@@ -33,7 +33,7 @@ XSpawner 采用容器化部署。每个 Docker 容器运行一个集群，由容
 
 应用的 `static/` 子目录会通过 `GET /static/<path>` 暴露。例如，`apps/foo/static/logo.png` 对应 `/static/logo.png`。通过根服务的内置代理访问时，路径为 `/proxy/<child-id>/static/<path>`。页面里请使用相对路径（如 `static/logo.png`）。该目录公开可读，不要放密钥等敏感文件。
 
-内置应用程序 `administrator`（`Administrator` 类）只作为根服务使用。管理首页位于 `/admin`，通过 `/proxy/<child-id>/` 可访问已登记的子服务。各级子服务使用继承 `Manager` 的用户应用，叶子服务没有下级服务。内置代理支持 HTTP、SSE 和 WebSocket。访问子服务首页时使用末尾斜杠，便于浏览器正确解析相对路径。[HTTP 路由参考](xspawner/docs/PATH.md)
+内置应用程序 `administrator`（`Administrator` 类）只作为根服务使用，管理首页位于 `/admin`。各级子服务使用继承 `Manager` 的用户应用，叶子服务没有下级服务。例如，`job` 登记在 `demo` 下时，可在根服务上使用 `/proxy/job/`，也可通过 `/proxy/demo/proxy/job/` 使用 `demo` 的代理。访问子服务首页时使用末尾斜杠，便于浏览器正确解析相对路径。[HTTP 路由参考](xspawner/docs/PATH.md#manager-子服务代理)
 
 主程序包内部按功能划分了多个子目录和模块。
 

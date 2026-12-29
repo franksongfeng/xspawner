@@ -84,7 +84,7 @@ fi
 # ── 1. 所有集群共用的镜像 ─────────────────────────────────────────────────
 # 默认：本地没有 XSPAWNER_IMAGE 时用 ./deploy/build.sh 构建。
 # XSPAWNER_PULL=true   本地没有时从镜像仓库拉取（XSPAWNER_IMAGE 需为仓库引用）
-# XSPAWNER_PULL=always 每次部署都拉取，用于仓库里已有新镜像的滚动升级
+# XSPAWNER_PULL=always 每次部署前都拉取，已有容器随后会被替换
 PULL_MODE="${XSPAWNER_PULL:-false}"
 case "${PULL_MODE}" in
     true|always|false) ;;

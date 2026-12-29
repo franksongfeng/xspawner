@@ -144,7 +144,7 @@ push_failed_hint() {
     或先执行 docker login ${IMG_HOST}
   - 仓库不存在或无权限：在镜像服务控制台先建好命名空间/仓库
     （例如阿里云 ACR 的 ${IMG_PATH}，Docker Hub 的 <user>/<repo>）
-  - 仓库要求 HTTPS 但本机把它当 HTTP：把仓库域名加入
+  - 私有仓库只提供 HTTP：把仓库域名加入
     /etc/docker/daemon.json 的 insecure-registries 后重启 docker
 EOF
 }

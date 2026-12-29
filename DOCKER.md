@@ -106,30 +106,22 @@ UBUNTU_VERSION=24.04 XSPAWNER_IMAGE=xspawner:ubuntu24.04 ./deploy/build.sh
 
 ### 国内网络 / Docker Hub 不可达
 
-如果 Docker 在拉取 `ubuntu:20.04` 或 `ubuntu:24.04` 时报告连接超时，可为宿主机 Docker daemon 配置镜像加速器，然后重启 Docker：
+如果 Docker 在拉取 `ubuntu:20.04` 或 `ubuntu:24.04` 时报告连接超时，可在宿主机的 `/etc/docker/daemon.json` 中配置 `registry-mirrors`。保留已有的 JSON 配置，并使用加速器服务为你的账号提供的地址。
 
-```
-sudo mkdir -p /etc/docker
-sudo tee /etc/docker/daemon.json >/dev/null <<'EOF'
+```json
 {
   "registry-mirrors": ["https://<你的加速器ID>.mirror.aliyuncs.com"]
 }
-EOF
-sudo systemctl daemon-reload
-sudo systemctl restart docker
 ```
 
-> 请使用镜像加速器服务为你的账号提供的地址。
-
-拉取基础镜像：
+保存配置后，重启 Docker 并拉取基础镜像。
 
 ```bash
+sudo systemctl restart docker
 docker pull ubuntu:20.04
 # 构建 24.04 镜像时使用
 # docker pull ubuntu:24.04
 ```
-
-> 如果 `/etc/docker/daemon.json` 已存在，请只把 `registry-mirrors` 合并进去，不要覆盖其他配置。
 
 基础镜像拉取成功后，接下来构建 `xspawner:latest`。
 
@@ -191,9 +183,8 @@ bash deploy/build.sh registry.example.com/my-ns/xspawner rc1
 # 显式给仓库和标签
 ./deploy/push.sh registry.example.com/my-ns/xspawner 1.2.3 latest
 
-# 或者用环境变量固定仓库，位置参数只当标签
-export XSPAWNER_REPO=registry.example.com/my-ns/xspawner
-./deploy/push.sh 1.2.3
+# 或者只为这次调用设置仓库，位置参数只当标签
+XSPAWNER_REPO=registry.example.com/my-ns/xspawner ./deploy/push.sh 1.2.3
 ```
 
 推送前需要登录。交互式登录最省事，密码不会进 shell 历史：
@@ -227,7 +218,7 @@ XSPAWNER_TAG=1.2.3 \
 ./deploy/build.sh
 ```
 
-推送某仓库下的全部标签：
+推送本机在指定仓库名下已有的全部标签：
 
 ```bash
 ./deploy/push.sh registry.example.com/my-ns/xspawner --all-tags
@@ -251,7 +242,7 @@ XSPAWNER_TAG=1.2.3 \
 XSPAWNER_IMAGE=xspawner:1.2.3 ./deploy/pull.sh registry.example.com/my-ns/xspawner:1.2.3
 ```
 
-`pull.sh` 会核对拉取到的摘要与请求的摘要一致，并输出 image id。默认把拉下来的镜像重命名为 `xspawner:latest`，之后直接 `./deploy/cluster.sh ...` 即可。
+按摘要拉取时，`pull.sh` 会在 Docker 输出摘要的情况下比较它与请求的摘要。镜像 ID 由本地镜像检查结果提供。默认给拉取的镜像加上本地标签 `xspawner:latest`，之后可直接运行 `./deploy/cluster.sh ...`。
 
 也可以把“拉取”交给 `cluster.sh`，部署机不用手工执行 `pull.sh`：
 
@@ -261,7 +252,7 @@ XSPAWNER_IMAGE=registry.example.com/my-ns/xspawner:1.2.3 \
 XSPAWNER_PULL=true \
 ./deploy/cluster.sh default 192.168.1.10 8000
 
-# 每次部署都拉取，用于仓库里镜像已更新的滚动升级
+# 每次重建集群前拉取仓库镜像
 XSPAWNER_IMAGE=registry.example.com/my-ns/xspawner:1.2.3 \
 XSPAWNER_PULL=always \
 ./deploy/cluster.sh default 192.168.1.10 8000
@@ -275,6 +266,8 @@ XSPAWNER_PULL=always \
 | `true` | 本地没有镜像时从 `XSPAWNER_IMAGE` 指向的仓库拉取 |
 | `always` | 每次部署都先拉取 |
 
+更新已有集群时，脚本先准备镜像，再停止并删除旧容器，然后使用原有的持久化卷启动新容器。容器替换期间该集群会暂停服务。
+
 > 需要拉取镜像时，`XSPAWNER_IMAGE` 必须是带命名空间的仓库引用，例如 `registry.example.com/my-ns/xspawner:1.2.3`。`XSPAWNER_PULL=true` 会优先使用已经存在的本地镜像。
 
 ### 4.4 各仓库地址示例
@@ -286,14 +279,17 @@ XSPAWNER_PULL=always \
 | 自建 registry（HTTPS） | `registry.example.com/<命名空间>/xspawner` | 证书需被宿主机 Docker 信任 |
 | 自建 registry（HTTP） | `192.0.2.10:5000/<命名空间>/xspawner` | 需要在 daemon.json 配置 `insecure-registries` |
 
-自建 HTTP 仓库需要额外配置（改完重启 Docker）：
+自建 HTTP 仓库需要在宿主机的 `/etc/docker/daemon.json` 中配置 `insecure-registries`。将仓库地址合并到现有配置，保留 `registry-mirrors` 等其他键。
 
-```bash
-sudo tee /etc/docker/daemon.json >/dev/null <<'EOF'
+```json
 {
   "insecure-registries": ["192.0.2.10:5000"]
 }
-EOF
+```
+
+保存配置后，重启 Docker。
+
+```bash
 sudo systemctl restart docker
 ```
 
@@ -340,7 +336,7 @@ sudo systemctl restart docker
 
 客户端使用部署时指定的 IP 或域名和端口访问管理首页，例如 `http://192.168.1.10:8000/admin`。部署脚本让根服务默认监听 `0.0.0.0`，子服务只监听 `127.0.0.1`，各自使用独立端口。
 
-根服务和子服务在同一台主机上监听不同端口。客户端使用同一个主机名和根服务端口。例如，访问 `http://192.168.1.10:8000/proxy/demo/ping` 时，根服务通过回环接口将请求转发到 `demo` 监听端口上的 `/ping`。每个 `Manager` 都能代理其已登记的各级子服务。客户端可通过根服务上的单段 `/proxy/<id>/` 路径访问任意层级的子服务。子服务的 `getAddr()` 与 `POST /get_info` 的 `addr` 字段提供同一代理地址。内置代理支持 HTTP、SSE 和 WebSocket。详见[子服务代理](xspawner/docs/TD.md#子服务代理)。
+根服务和子服务在同一台主机上监听不同端口。客户端使用同一个主机名和根服务端口。例如，访问 `http://192.168.1.10:8000/proxy/demo/ping` 时，根服务通过回环接口将请求转发到 `demo` 监听端口上的 `/ping`。每个 `Manager` 都能代理自己子服务树中已登记的服务。客户端可通过根服务上的单段 `/proxy/<id>/` 访问任意层级的子服务，也可通过 `/proxy/<id1>/proxy/<id2>/` 使用子级 `Manager` 的代理。子服务的 `getAddr()` 和 `POST /get_info` 的 `addr` 字段返回根服务上的单段代理地址。内置代理支持 HTTP、SSE 和 WebSocket。[子服务代理](xspawner/docs/TD.md#子服务代理)
 
 需要 HTTPS 时，将根服务证书和私钥的宿主机绝对路径传给部署脚本。脚本以只读方式挂载这两个文件。
 
@@ -366,7 +362,7 @@ XSPAWNER_KEYFILE=/srv/xspawner/tls/privkey.pem \
 | `XSPAWNER_PORT` | `8000` | 根服务监听端口 |
 | `XSPAWNER_ACCESS` | `0.0.0.0` | 服务监听地址 |
 | `XSPAWNER_SSL` | `false` | 在根服务启用 TLS，须同时提供证书和私钥 |
-| `XSPAWNER_LOG` | `false` | 是否启用日志。`cluster.sh` 默认传入 `true` |
+| `XSPAWNER_LOG` | `false` | 控制入口脚本是否向根服务传入 `--log`。`cluster.sh` 默认传入 `true`。服务始终初始化文件日志 |
 | `XSPAWNER_SEVERITY` | `info` | 日志级别 |
 | `XSPAWNER_DATA_DIR` | `/data` | 数据库、日志、备份所在目录 |
 | `XSPAWNER_APP_DIR` | `/opt/xspawner/user-apps` | 用户应用目录 |
