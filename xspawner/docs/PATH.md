@@ -35,18 +35,22 @@
 | 路径 | HTTP 方法 | 请求参数和用途 |
 | --- | --- | --- |
 | `/get_children` | GET、POST、OPTIONS | 无业务参数。返回当前实例登记的子服务 ID 列表。 |
-| `/start_child` | GET、POST、OPTIONS | 用 `id` 启动已登记的子服务。创建子服务时用 POST 提交完整的 `Config` JSON。 |
-| `/upgrade_child` | GET、POST、OPTIONS | 用 `id` 热升级已登记的子服务。 |
-| `/stop_child` | GET、POST、OPTIONS | 用 `id` 停止子服务并移除登记。 |
+| `/start_child` | GET、POST、OPTIONS | 用 `id` 启动已登记的直属子服务。首次创建时用 POST 提交完整的 `Config` JSON。 |
+| `/upgrade_child` | GET、POST、OPTIONS | 用 `id` 重启已登记的直属子服务，等待更新后的应用就绪。 |
+| `/stop_child` | GET、POST、OPTIONS | 用 `id` 停止已登记的直属子服务，并尝试移除其登记。目标不在当前服务的直属登记中时返回 `false`。 |
 | `/test_child` | GET、POST、OPTIONS | 用 `id`、`app` 和 `port` 运行应用的测试。 |
-| `/deploy_child` | POST、OPTIONS | 用 `multipart/form-data` 上传应用文件，并提交 `id` 和 `port`，安装后启动子服务。 |
-| `/upload_app` | POST、OPTIONS | 用 `multipart/form-data` 上传 `.py` 或 `.zip` 应用文件。 |
+| `/deploy_child` | POST、OPTIONS | 用 `multipart/form-data` 上传应用文件，并提交 `id` 和 `port`。安装 PEP 723 依赖、校验入口类后创建并启动子服务。 |
+| `/upload_app` | POST、OPTIONS | 用 `multipart/form-data` 上传 `.py` 或 `.zip`，将文件安装到应用目录。 |
 | `/download_app` | GET、POST、OPTIONS | 用 `app` 下载应用。包目录以 ZIP 附件返回，单文件应用以 Python 文件返回。 |
 | `/clean_app` | GET、POST、OPTIONS | 用 `app` 清理应用文件和已加载模块。 |
 
 普通 API 的 GET 参数来自查询字符串，POST 参数来自 JSON 请求体。启动、升级、停止和清理操作宜使用 POST。上传时使用 `file` 作为文件表单字段。两个上传路由的业务请求需要 multipart POST。`OPTIONS` 是预检请求，返回 `204`，不会执行操作。
 
+`/start_child` 和 `/deploy_child` 首次创建子服务时，若就绪检查超时，会返回 `false` 并尝试清理已启动的 systemd 单元。[启动失败后的登记处理](TD.md#服务管理)
+
 启动或升级时上传单个模块 `abc.py`，会安装为 `abc/` 应用包。包内的 `abc.py` 保留原始源码，生成的 `__init__.py` 暴露应用入口。`__init__.py` 是包入口保留文件名。
+
+替换已有应用时先备份旧版本。安装或入口校验失败时会尝试恢复，恢复失败的备份会留在应用目录下。该回滚发生在应用安装阶段，管理页随后才重启服务。
 
 `app` 是 Web 应用程序（web application）的名称，定义见[术语](TD.md#术语)。创建子服务时，完整 `Config` JSON 使用 `app` 指定用户应用。
 
@@ -58,7 +62,7 @@
 | --- | --- | --- |
 | `/admin` | GET | 管理首页，列出根服务及其直接登记的子服务。 |
 | `/start` | GET | 打开启动服务页面，可上传应用并创建子服务。 |
-| `/upgrade` | GET | 打开更新服务页面，可上传应用并热升级已登记的子服务。 |
+| `/upgrade` | GET | 打开更新服务页面。上传应用后，先安装 PEP 723 依赖并校验应用入口类的类名，再热升级已登记的子服务。 |
 | `/stop` | GET | 打开停止服务页面。 |
 | `/trace` | GET | 打开日志页面。 |
 | `/debug` | GET | 打开 Python 调试页面。 |

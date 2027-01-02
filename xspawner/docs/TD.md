@@ -32,6 +32,7 @@ classDiagram
     }
 
     class Manager {
+        isLeaf
         getChildConfig
         getChildConfigs
         getBrothers
@@ -145,7 +146,7 @@ reply = await self.postBrother(
 | 方法 | 行为 |
 | --- | --- |
 | `getAggs()` | 返回整张表中去重后的 `agg` 列表。存在未分组记录时包含一个 `None`，空表返回 `[]`。 |
-| `getValues(agg=None)` | 返回匹配分组的 `{id: value}` 字典。省略 `agg` 或传入 `None` 时，只返回未分组记录。其他值按 `agg` 精确匹配。 |
+| `getValues(agg=None)` | 返回匹配分组的 `{id: value}` 字典。省略 `agg` 或传入 `None` 时，只返回未分组记录。其他值按 `agg` 精确匹配。查询异常时记录错误并返回 `{}`。 |
 | `getValue(id)` | 按主键读取 `value`。键不存在或 `value` 为 `None` 时均返回 `None`。 |
 | `checkId(id)` | 检查主键是否存在。键存在时返回 `True`，包括 `value` 为 `None` 的记录。空 `id` 或键不存在时返回 `False`。 |
 | `addValue(id, value, agg=None)` | 新建记录。成功返回 `True`，主键已存在时返回 `False` 并保留原记录。 |
@@ -155,6 +156,8 @@ reply = await self.postBrother(
 `Worker` 通过 `self._store` 引用 `Store` 模型类，并提供同名的异步实例方法。`Manager` 继承这个引用和这些方法。应用可调用 `await self.getValues(agg)` 或 `await self.addValue(id, value, agg=agg)` 指定分组，通过 `await self.getAggs()` 枚举分组，通过 `await self.checkId(id)` 检查主键是否存在。
 
 父服务用 `await self.addValue(str(uuid.uuid4()), child_config, "Children")` 登记子服务，其中 `child_config` 是配置字典，逻辑服务 ID 保存在 `child_config["id"]`。用 `await self.getValues(agg="Children")` 获取 `{UUID 字符串: 配置字典}`。`Manager` 提供子服务配置查询，可用 `await self.getChildConfig(child_id)` 或 `await self.getChildConfigs()`，前者按逻辑服务 ID 查找单条记录，后者返回以逻辑服务 ID 为键的字典。
+
+`await self.isLeaf()` 根据当前服务的直属子服务登记返回布尔值。查询成功时，有有效登记则返回 `False`，否则返回 `True`。数据库查询异常也会产生空结果，此时 `isLeaf()` 同样返回 `True`。
 
 ## 启停管理
 
@@ -171,6 +174,8 @@ XSPAWNER_CLUSTER=default /opt/venv/bin/python -u -m xspawner --id admin --app ad
 每个集群运行在独立容器内。容器内由 systemd 管理服务，实例对应的单元名为 `<cluster>-<id>.service` 和 `<cluster>-<id>.socket`。
 
 `POST /get_children` 返回当前服务登记的子服务逻辑 ID。启动已登记的子服务可调用 `POST /start_child`，请求体为 `{"id": "<child-id>"}`。创建尚未登记的子服务时，向该接口提交包含当前 `Config` 全部字段的请求体。
+
+`POST /stop_child` 仅接受当前服务已登记的直属子服务 ID，其他目标返回 `false`。首次创建子服务时，如果已启动的实例未能通过就绪检查，管理器会尝试停止服务并移除 service 和 socket 单元。`/deploy_child` 预先写入的登记会在清理成功后移除。清理失败时保留已有登记，若此前尚未登记则尝试补登记，供后续清理。已登记子服务重启超时仍保留其单元和登记。
 
 根服务与子服务共用 `Config`。`app` 是 Web 应用程序的名称（见“术语”）。根服务可选择内置的 `administrator`，子服务使用 `XSPAWNER_APP_DIR` 指定的外部应用，加载时使用独立的 `xspawner_apps` 命名空间。旧格式 SQLite 登记不参与恢复，需要用包含 `app` 的配置重新登记。
 
@@ -221,9 +226,10 @@ XSPAWNER_CLUSTER=default /opt/venv/bin/python -u -m xspawner --id admin --app ad
 
 镜像通过 [Dockerfile](../../Dockerfile) 构建。容器的[入口脚本](../../docker/entrypoint.sh)生成根服务的 systemd 单元，按 SQLite 登记重建各级子服务的单元，然后让 systemd 作为容器的 PID 1 运行。完整流程见[从源码部署](SRC_DEPLOY.md)和[从 ACR 部署](ACR_DEPLOY.md)。
 
-在宿主机上执行以下命令部署默认集群，直接通过 HTTP 访问 8000 端口。
+在宿主机的源码根目录为部署脚本设置执行权限，然后启动默认集群。此示例通过 HTTP 访问 8000 端口。
 
 ```bash
+chmod +x deploy/*.sh
 ./deploy/cluster.sh default 192.168.1.10 8000
 ```
 

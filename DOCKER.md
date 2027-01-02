@@ -448,7 +448,7 @@ docker exec xspawner-default-admin systemctl list-units --type=service
 # 重启单个集群（保留卷）
 docker restart xspawner-default-admin
 
-# 更新镜像后重建集群（数据卷保留）
+# 更新镜像后重建 HTTP 集群（保留数据卷和应用卷）
 ./deploy/build.sh
 ./deploy/cluster.sh default 192.168.1.10 8000
 
@@ -469,9 +469,13 @@ docker image inspect --format '{{json .RepoDigests}}' registry.example.com/my-ns
 docker stop xspawner-default-admin
 ```
 
+`cluster.sh` 按本次传入的参数和环境变量创建新容器。重建 HTTPS 集群时，沿用原来的集群名、根服务 ID、对外地址、端口和 `XSPAWNER_ACCESS`，并重新传入 `XSPAWNER_SSL=true`、`XSPAWNER_CERTFILE` 和 `XSPAWNER_KEYFILE`。只需重启时，`docker restart` 会沿用现有容器配置。[服务访问与 TLS](#6-服务访问与-tls)
+
 ### 子服务热升级（systemd socket activation）
 
 每个服务的监听端口由 systemd 的 `<cluster>-<id>.socket` 持有，服务进程通过 `LISTEN_FDS` 继承。运行 `systemctl restart <cluster>-<id>.service` 或调用 Administrator 的 `/upgrade_child` 时，新连接由 socket 缓冲，等待新进程接管。
+
+以下命令行流程要求服务环境已具备新版本的依赖。`/upload_app` 负责替换应用文件，`/upgrade_child` 负责重启服务并等待就绪。应用新增 PEP 723 依赖时，可使用管理页 `/upgrade` 上传，在重启前安装声明的依赖并校验应用入口类。[HTTP 路由参考](xspawner/docs/PATH.md#manager)
 
 ```bash
 # 1) 先更新应用文件（/upload_app，或直接替换应用目录里的文件）
