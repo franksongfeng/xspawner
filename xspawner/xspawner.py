@@ -2150,20 +2150,9 @@ class Manager(Worker): # NOQA
 
         staged = os.path.join(staging, stem)
         backup_dir = None
-        replacing = False
-
-        def _restore_backup():
-            if os.path.isdir(pkgdir):
-                shutil.rmtree(pkgdir)
-            if os.path.isfile(modfile):
-                os.remove(modfile)
-            if backup_dir:
-                old_pkg = os.path.join(backup_dir, stem)
-                old_mod = os.path.join(backup_dir, stem + ".py")
-                if os.path.isdir(old_pkg):
-                    shutil.move(old_pkg, pkgdir)
-                if os.path.isfile(old_mod):
-                    shutil.move(old_mod, modfile)
+        backups = {}
+        package_installed = False
+        preserve_backup = False
 
         try:
             if install_dependencies:
@@ -2172,61 +2161,45 @@ class Manager(Worker): # NOQA
             if ext == ".zip":
                 _normalize_package_exports(staged, stem)
 
-            replacing = True
-            if validate:
-                # 升级/创建带校验时先备份旧版本；新包没有 Manager 类则回滚。
+            existing = [(path, name) for path, name in ((pkgdir, stem), (modfile, stem + ".py"))
+                        if os.path.exists(path)]
+            if existing:
                 backup_dir = tempfile.mkdtemp(
                     prefix=".xspawner-old-", dir=os.path.realpath(APP_DIR))
-                if os.path.isdir(pkgdir):
-                    shutil.move(pkgdir, os.path.join(backup_dir, stem))
-                if os.path.isfile(modfile):
-                    shutil.move(modfile, os.path.join(backup_dir, stem + ".py"))
+                for path, name in existing:
+                    backup = os.path.join(backup_dir, name)
+                    os.replace(path, backup)
+                    backups[path] = backup
 
-            # 改写前删除整个旧包目录（连同其中所有文件和子目录），
-            # 然后创建全新的包目录，避免任何旧内容残留。
-            if os.path.isdir(pkgdir) and not os.path.islink(pkgdir):
-                shutil.rmtree(pkgdir)
-            elif os.path.exists(pkgdir):
-                os.remove(pkgdir)
-            if os.path.isfile(modfile):
-                os.remove(modfile)
-            os.makedirs(pkgdir)
-
-            for entry in os.listdir(staged):
-                shutil.move(os.path.join(staged, entry),
-                            os.path.join(pkgdir, entry))
+            os.replace(staged, pkgdir)
+            package_installed = True
 
             if validate:
                 new_cls = _app_class_available(stem)
-                reason = None
                 if new_cls is None:
-                    reason = "no Manager class"
-                elif expected_class and new_cls.__name__ != expected_class:
-                    reason = "class name mismatch: old={} new={}".format(
-                        expected_class, new_cls.__name__)
-                if reason:
-                    _restore_backup()
-                    self.eLog(
-                        "app {} rejected: {}; old version restored".format(
-                            stem, reason))
-                    return False
+                    raise ValueError("no Manager class")
+                if expected_class and new_cls.__name__ != expected_class:
+                    raise ValueError(f"class name mismatch: old={expected_class} new={new_cls.__name__}")
         except AppDependencyError:
             raise
         except Exception as e:
-            if replacing:
-                try:
-                    _restore_backup()
-                except Exception:
-                    self.eLog(
-                        "restore app {} failed: {}".format(
-                            stem, traceback.format_exc()))
+            try:
+                if package_installed:
+                    shutil.rmtree(pkgdir)
+                for path, backup in backups.items():
+                    os.replace(backup, path)
+            except Exception:
+                preserve_backup = bool(backups)
+                self.eLog(f"restore app {stem} failed: {traceback.format_exc()}")
+                if preserve_backup:
+                    self.eLog(f"app {stem} backup retained at {backup_dir}")
             self.eLog(
                 "install app package {} failed: {}: {}".format(
                     pkgdir, type(e).__name__, e))
             return False
         finally:
             shutil.rmtree(staging, ignore_errors=True)
-            if backup_dir:
+            if backup_dir and not preserve_backup:
                 shutil.rmtree(backup_dir, ignore_errors=True)
 
         self.iLog(f"installed app package {pkgdir}")

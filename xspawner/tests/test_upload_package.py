@@ -389,6 +389,81 @@ class UploadPackageTests(AsyncTestCase):
         with open(os.path.join(pkg, "__init__.py")) as f:
             self.assertEqual(f.read(), "old package\n")
 
+    @gen_test
+    async def test_backup_directory_failure_preserves_existing_app(self):
+        package = os.path.join(self.tmp, "demo")
+        os.mkdir(package)
+        old_file = os.path.join(package, "__init__.py")
+        with open(old_file, "w") as source:
+            source.write("# original package")
+
+        make_temp_dir = tempfile.mkdtemp
+
+        def fail_backup(*args, **kwargs):
+            if kwargs.get("prefix") == ".xspawner-old-":
+                raise OSError("backup directory unavailable")
+            return make_temp_dir(*args, **kwargs)
+
+        with mock.patch.object(tempfile, "mkdtemp", side_effect=fail_backup):
+            installed = await self.srv._install_app(b"# incoming app", "demo.py", {}, validate=True)
+
+        self.assertFalse(installed)
+        with open(old_file) as source:
+            self.assertEqual(source.read(), "# original package")
+        self.assertEqual(os.listdir(self.tmp), ["demo"])
+
+    @gen_test
+    async def test_partial_backup_failure_restores_moved_package_and_preserves_module(self):
+        package = os.path.join(self.tmp, "demo")
+        os.mkdir(package)
+        old_file = os.path.join(package, "__init__.py")
+        old_module = os.path.join(self.tmp, "demo.py")
+        with open(old_file, "w") as source:
+            source.write("# original package")
+        with open(old_module, "w") as source:
+            source.write("# original standalone module")
+
+        replace = os.replace
+
+        def fail_module_backup(src, dst):
+            if src == old_module:
+                raise OSError("standalone module could not be moved")
+            return replace(src, dst)
+
+        with mock.patch.object(os, "replace", side_effect=fail_module_backup):
+            installed = await self.srv._install_app(b"# incoming app", "demo.py", {}, validate=True)
+
+        self.assertFalse(installed)
+        with open(old_file) as source:
+            self.assertEqual(source.read(), "# original package")
+        with open(old_module) as source:
+            self.assertEqual(source.read(), "# original standalone module")
+        self.assertCountEqual(os.listdir(self.tmp), ["demo", "demo.py"])
+
+    @gen_test
+    async def test_failed_restore_retains_original_in_backup_directory(self):
+        package = os.path.join(self.tmp, "demo")
+        os.mkdir(package)
+        with open(os.path.join(package, "__init__.py"), "w") as source:
+            source.write("# original package")
+
+        replace = os.replace
+
+        def fail_restore(src, dst):
+            if os.path.basename(os.path.dirname(src)).startswith(".xspawner-old-"):
+                raise OSError("could not restore package")
+            return replace(src, dst)
+
+        with mock.patch.object(os, "replace", side_effect=fail_restore), \
+                mock.patch.object(xs, "_app_class_available", return_value=None):
+            installed = await self.srv._install_app(b"# invalid app", "demo.py", {}, validate=True)
+
+        self.assertFalse(installed)
+        backup, = os.listdir(self.tmp)
+        self.assertTrue(backup.startswith(".xspawner-old-"))
+        with open(os.path.join(self.tmp, backup, "demo", "__init__.py")) as source:
+            self.assertEqual(source.read(), "# original package")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
