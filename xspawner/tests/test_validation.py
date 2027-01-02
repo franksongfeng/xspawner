@@ -178,6 +178,7 @@ def _bare_server(config=None):
     srv._config = config or _make_config()
     srv._logger = _NullLogger()
     srv._child_registration_lock = xs.tornado.locks.Lock()
+    srv._starting_children = set()
     return srv
 
 
@@ -378,7 +379,7 @@ class StartChildTests(AsyncTestCase):
             ready_return = {"id": child_id, "pid": 321}
         self.srv._wait_http_ready = mock.AsyncMock(return_value=ready_return)
         p_open, p_sleep = self._patch_runtime()
-        with p_open as open_mock, p_sleep:
+        with p_open as open_mock, p_sleep, mock.patch.object(xs, "close_service", return_value=True):
             rt = await self.srv._start_child(None, data)
         return rt, open_mock
 
@@ -571,6 +572,65 @@ class StartChildTests(AsyncTestCase):
         self.assertEqual(rt, {"id": "child8", "pid": 321})
 
     @gen_test
+    async def test_new_child_timeout_cleans_up_systemd_units(self):
+        data = _make_config(id="child", port=8100)._asdict()
+        self.srv._wait_http_ready = mock.AsyncMock(return_value=None)
+        self.srv.addValue = mock.AsyncMock()
+        with mock.patch.object(xs, "open_service", return_value=True), \
+                mock.patch.object(xs, "close_service", return_value=True) as close:
+            self.assertFalse(await self.srv._start_child(None, data))
+        close.assert_called_once_with("child")
+        self.srv.addValue.assert_not_awaited()
+
+    @gen_test
+    async def test_new_child_with_failed_cleanup_is_registered_for_retry(self):
+        data = _make_config(id="child", port=8100)._asdict()
+        self.srv._wait_http_ready = mock.AsyncMock(return_value=None)
+        self.srv.addValue = mock.AsyncMock(return_value=True)
+        with mock.patch.object(xs, "open_service", return_value=True), \
+                mock.patch.object(xs, "close_service", return_value=False) as close:
+            self.assertFalse(await self.srv._start_child(None, data))
+        close.assert_called_once_with("child")
+        self.srv.addValue.assert_awaited_once()
+        _, value, agg = self.srv.addValue.await_args.args
+        self.assertEqual((value["id"], value["parent"], agg), ("child", "admin", xs.CHILDREN_AGG))
+
+    @gen_test
+    async def test_registered_child_timeout_preserves_its_units(self):
+        value = _make_config(id="child", parent="admin", port=8100)._asdict()
+        self.srv.getValues.return_value = {"child-row": value}
+        self.srv._wait_http_ready = mock.AsyncMock(return_value=None)
+        with mock.patch.object(xs, "open_service", return_value=True), \
+                mock.patch.object(xs, "close_service") as close:
+            self.assertFalse(await self.srv._start_child(None, {"id": "child"}))
+        close.assert_not_called()
+
+    @gen_test
+    async def test_rejects_second_start_while_first_is_waiting_for_readiness(self):
+        data = _make_config(id="child", port=8100)._asdict()
+        waiting = asyncio.Event()
+        finish = asyncio.Event()
+
+        async def wait_for_ready(*args, **kwargs):
+            waiting.set()
+            await finish.wait()
+            return None
+
+        self.srv._wait_http_ready = wait_for_ready
+        with mock.patch.object(xs, "open_service", return_value=True) as open_mock, \
+                mock.patch.object(xs, "close_service", return_value=True) as close:
+            first = asyncio.create_task(self.srv._start_child(None, data))
+            await waiting.wait()
+            try:
+                self.assertFalse(await self.srv._start_child(None, data))
+                close.assert_not_called()
+            finally:
+                finish.set()
+                self.assertFalse(await first)
+        open_mock.assert_called_once()
+        close.assert_called_once_with("child")
+
+    @gen_test
     async def test_stop_child_rejects_invalid_id(self):
         rt = await self.srv._stop_child(None, {"id": "../evil"})
         self.assertFalse(rt)
@@ -609,10 +669,12 @@ class DeployChildValidationTests(AsyncTestCase):
     def setUp(self):
         super().setUp()
         self.srv = _bare_server()
+        self.srv._ioloop = self.io_loop
         self.srv._install_app = mock.AsyncMock(return_value=True)
         self.srv.getValues = mock.AsyncMock(return_value={})
         self.srv.addValue = mock.AsyncMock(return_value=True)
         self.srv.delValue = mock.AsyncMock(return_value=True)
+        self.srv.postJson = mock.AsyncMock(return_value=[])
 
     @gen_test
     async def test_rejects_invalid_id(self):
@@ -648,9 +710,9 @@ class DeployChildValidationTests(AsyncTestCase):
 
     @gen_test
     async def test_cleanup_when_start_raises(self):
-        self.srv._start_child = mock.AsyncMock(side_effect=Exception("boom"))
-        rt = await self.srv._deploy_child(
-            None, b"x=1", "ok.py", {"id": "child", "port": "9000"})
+        with mock.patch.object(xs, "open_service", side_effect=OSError("systemd unavailable")):
+            rt = await self.srv._deploy_child(
+                None, b"x=1", "ok.py", {"id": "child", "port": "9000"})
         self.assertFalse(rt)
         self.srv.delValue.assert_awaited_once_with(self.srv.addValue.await_args.args[0])
 
@@ -668,11 +730,30 @@ class DeployChildValidationTests(AsyncTestCase):
 
     @gen_test
     async def test_cleanup_when_start_returns_false(self):
-        self.srv._start_child = mock.AsyncMock(return_value=False)
-        rt = await self.srv._deploy_child(
-            None, b"x=1", "ok.py", {"id": "child", "port": "9000"})
+        with mock.patch.object(xs, "open_service", return_value=False), \
+                mock.patch.object(xs, "close_service") as close:
+            rt = await self.srv._deploy_child(
+                None, b"x=1", "ok.py", {"id": "child", "port": "9000"})
         self.assertFalse(rt)
         self.srv.delValue.assert_awaited_once_with(self.srv.addValue.await_args.args[0])
+        close.assert_not_called()
+
+    @gen_test
+    async def test_deploy_timeout_removes_registration_only_after_systemd_cleanup(self):
+        self.srv._wait_http_ready = mock.AsyncMock(return_value=None)
+        for cleaned in (True, False):
+            with self.subTest(cleaned=cleaned):
+                self.srv.delValue.reset_mock()
+                with mock.patch.object(xs, "open_service", return_value=True), \
+                        mock.patch.object(xs, "close_service", return_value=cleaned) as close:
+                    rt = await self.srv._deploy_child(
+                        None, b"x=1", "ok.py", {"id": "child", "port": "9000"})
+                self.assertFalse(rt)
+                close.assert_called_once_with("child")
+                if cleaned:
+                    self.srv.delValue.assert_awaited_once_with(self.srv.addValue.await_args.args[0])
+                else:
+                    self.srv.delValue.assert_not_awaited()
 
     @gen_test
     async def test_no_cleanup_on_success(self):
@@ -680,10 +761,10 @@ class DeployChildValidationTests(AsyncTestCase):
             access="0.0.0.0", ssl=True, certfile="root.crt", keyfile="root.key",
         )
         self.srv._scheme = "https"
-        self.srv._start_child = mock.AsyncMock(
-            return_value={"id": "child", "pid": 1})
-        rt = await self.srv._deploy_child(
-            None, b"x=1", "ok.py", {"id": "child", "port": "9000"})
+        self.srv._wait_http_ready = mock.AsyncMock(return_value={"id": "child", "pid": 1})
+        with mock.patch.object(xs, "open_service", return_value=True):
+            rt = await self.srv._deploy_child(
+                None, b"x=1", "ok.py", {"id": "child", "port": "9000"})
         self.assertTrue(rt)
         value = self.srv.addValue.await_args.args[1]
         self.assertEqual(value, _make_config(

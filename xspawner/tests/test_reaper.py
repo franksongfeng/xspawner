@@ -51,6 +51,7 @@ def _bare_server():
     srv._config = _config()
     srv._logger = _NullLogger()
     srv._child_failures = {}
+    srv._starting_children = set()
     srv._reaping = False
     return srv
 
@@ -126,6 +127,23 @@ class ChildReaperTests(AsyncTestCase):
             await self.srv._reap_dead_children()
         self.srv.delValue.assert_not_awaited()
         self.assertNotIn("child1", self.srv._child_failures)
+
+    @gen_test
+    async def test_reaper_skips_child_that_starts_during_failed_probe(self):
+        self.srv.getValues.return_value = {CHILD_KEY: self._child()}
+        self.srv._child_failures["child1"] = xs.CHILD_DEAD_THRESHOLD - 1
+
+        async def failing_probe(*args, **kwargs):
+            self.srv._starting_children.add("child1")
+            raise OSError("not ready")
+
+        self.srv.postJson.side_effect = failing_probe
+        with mock.patch.object(xs, "close_service") as close:
+            await self.srv._reap_dead_children()
+            await self.srv._reap_dead_children()
+        close.assert_not_called()
+        self.srv.postJson.assert_awaited_once()
+        self.srv.delValue.assert_not_awaited()
 
     @gen_test
     async def test_failure_counter_resets_after_success(self):

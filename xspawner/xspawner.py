@@ -1623,9 +1623,13 @@ class Manager(Worker): # NOQA
             seen = set()
             for child_id, (key, value) in records.items():
                 seen.add(child_id)
+                if child_id in self._starting_children:
+                    continue
 
                 if await self._probe_child(child_id, value):
                     self._child_failures.pop(child_id, None)
+                    continue
+                if child_id in self._starting_children:
                     continue
 
                 failures = self._child_failures.get(child_id, 0) + 1
@@ -1669,7 +1673,7 @@ class Manager(Worker): # NOQA
         return ids
 
     @ApiHandler.route("/start_child")
-    async def _start_child(self, headers: dict, data: dict):
+    async def _start_child(self, headers: dict, data: dict, *, deploying: bool = False):
         self.iLog("{}::_start_child BEG {}".format(self.__class__.__name__, data))
         if "id" not in data:
             self.eLog(f"Failed to start child, No id key in data {data}")
@@ -1685,8 +1689,22 @@ class Manager(Worker): # NOQA
             self.eLog(f"Failed to start child, id equals self: {child_id}")
             return False
 
+        if child_id in self._starting_children:
+            self.wLog(f"Child {child_id} is already starting")
+            return False
+
+        self._starting_children.add(child_id)
+        try:
+            return await self._start_child_service(child_id, data, deploying=deploying)
+        finally:
+            self._starting_children.remove(child_id)
+
+    async def _start_child_service(self, child_id, data, *, deploying):
         value = await self.getChildConfig(child_id)
         if value is not None:
+            if deploying:
+                self.eLog(f"Failed to deploy child, service {child_id!r} is already registered")
+                return False
             child_config = value_to_config(value)
         elif data.keys() == set(Config._fields):
             # 未登记的服务必须提供完整配置。
@@ -1704,36 +1722,40 @@ class Manager(Worker): # NOQA
             self.eLog("Failed to start child, invalid config: {}".format(child_config))
             return False
 
-        # 写入 unit 和等待 systemctl 都是同步操作。
-        parent_addr = self._child_proxy_base()
-        if not await self._ioloop.run_in_executor(None, open_service, child_config, parent_addr):
-            self.eLog(f"failed to start child {child_config}!")
-            return False
-
-        # 等待子服务真正可用：socket activation 下端口在应用启动前就已监听，
-        # 不能用 wait_port_sync 判断就绪，必须以 /get_info 返回为准。
-        child_addr = self.getLocalAddr(child_config.port)
-        # Run retries inside a separate task so PyWebIO receives the final
-        # result, even if an intermediate probe raises during startup.
-        info = await tornado.gen.convert_yielded(self._wait_http_ready(
-            child_addr, timeout=SERVICE_READY_TIMEOUT,
-            service_id=child_id))
-        if not isinstance(info, dict):
-            self.eLog(
-                f"child {child_addr} did not become ready "
-                f"in {SERVICE_READY_TIMEOUT}s")
-            return False
-        self.iLog(f"child {child_addr} is ready")
-
-        # 子服务不再自己写库，由父服务（一般是 administrator）在启动成功后登记。
-        # 只登记带了完整 Config 字段的请求（如 /start、/deploy_child），
-        # 避免 /start_child {"id": ...} 这类部分请求把拼出来的配置写进库。
-        if value is None:
-            expected = config_to_dict(child_config)
-            if not await self._register_child(expected, accept_existing=True):
-                self.eLog(f"child {child_id} is running but its registration could not be confirmed")
+        registration_key = None
+        if deploying:
+            registration_key = await self._register_child(config_to_dict(child_config))
+            if not registration_key:
+                self.eLog(f"Failed to register child {child_id}")
                 return False
 
+        opened = False
+        ready = False
+        try:
+            parent_addr = self._child_proxy_base()
+            opened = await self._ioloop.run_in_executor(None, open_service, child_config, parent_addr)
+            if not opened:
+                self.eLog(f"failed to start child {child_config}!")
+                return False
+
+            # socket activation 下端口提前监听，必须等 /get_info 确认就绪。
+            child_addr = self.getLocalAddr(child_config.port)
+            info = await tornado.gen.convert_yielded(self._wait_http_ready(
+                child_addr, timeout=SERVICE_READY_TIMEOUT, service_id=child_id))
+            if not isinstance(info, dict):
+                self.eLog(f"child {child_addr} did not become ready in {SERVICE_READY_TIMEOUT}s")
+                return False
+
+            if value is None and not registration_key:
+                expected = config_to_dict(child_config)
+                if not await self._register_child(expected, accept_existing=True):
+                    self.eLog(f"child {child_id} is running but its registration could not be confirmed")
+                    return False
+            ready = True
+        finally:
+            if not ready and value is None:
+                await self._rollback_child_start(child_config, registration_key, opened)
+        self.iLog(f"child {child_addr} is ready")
 
         # 启动孙服务：子服务刚启动时可能暂时不可达，失败只记录，不能让
         # 已经启动成功的本服务被误判为失败（否则调用方会清库/留下幽灵服务）。
@@ -1756,6 +1778,17 @@ class Manager(Worker): # NOQA
         rt = {"id": child_id, "pid": info.get("pid")}
         self.iLog("{}::start_child END {}".format(self.__class__.__name__, rt))
         return rt
+
+    async def _rollback_child_start(self, config, registration_key, opened):
+        if opened and not await self._ioloop.run_in_executor(None, close_service, config.id):
+            self.eLog(f"Failed to remove systemd units after startup failure for {config.id}")
+            if not registration_key and not await self._register_child(
+                    config_to_dict(config), accept_existing=True):
+                self.eLog(f"Failed to register child {config.id} for later cleanup")
+            return
+
+        if registration_key and not await self.delValue(registration_key):
+            self.eLog(f"Failed to remove registration after startup failure for {config.id}")
 
     @ApiHandler.route("/upgrade_child")
     async def _upgrade_child(self, headers: dict, data: dict):
@@ -1997,25 +2030,12 @@ class Manager(Worker): # NOQA
             port=child_port
         )
 
-        key = await self._register_child(config_to_dict(child_config))
-        if not key:
-            self.eLog("Error: failed to add value {}".format(child_id))
-            return False
-
-        rt = None
         try:
-            rt = await self._start_child(headers, {"id": child_id})
+            rt = await self._start_child(headers, child_config._asdict(), deploying=True)
         except Exception as e:
             self.eLog("deploy_child: start {} raised {}: {}".format(
                 child_id, type(e).__name__, e))
-        finally:
-            # 无论 _start_child 返回 False 还是抛异常，都清掉刚写入的配置，
-            # 避免状态表里留下没有对应服务的记录。
-            if not (rt and isinstance(rt, dict)):
-                if await self.delValue(key):
-                    self.iLog("deploy_child: cleaned value {}".format(child_id))
-                else:
-                    self.eLog("deploy_child: failed to clean value {}".format(child_id))
+            return False
 
         if rt and isinstance(rt, dict):
             self.iLog("{}::_deploy_child END {}".format(self.__class__.__name__, rt))
@@ -2258,6 +2278,7 @@ class Manager(Worker): # NOQA
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self._child_registration_lock = tornado.locks.Lock()
+        self._starting_children = set()
         self._child_failures = {}
         self._reaping = False
         self._port_cache = OrderedDict()
