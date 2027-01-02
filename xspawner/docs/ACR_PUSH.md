@@ -4,7 +4,7 @@
 
 ## 1. 构建本地镜像
 
-示例使用 Ubuntu 24.04。`VERSION` 取自当前源码，本地镜像和 ACR 镜像使用同一个版本标签。`REGISTRY` 按服务器所在的网络选择。[ACR 镜像仓库](ACR.md#1-选择仓库域名并登录)
+镜像使用默认的 Ubuntu 24.04。`VERSION` 取自当前源码，本地镜像和 ACR 镜像使用同一个版本标签。`REGISTRY` 按服务器所在的网络选择。[ACR 镜像仓库](ACR.md#1-选择仓库域名并登录)
 
 ```bash
 VERSION=$(awk -F '"' '/^__version__ = / {print $2}' xspawner/__version__.py)
@@ -12,7 +12,7 @@ LOCAL_IMAGE="xspawner:$VERSION"
 REGISTRY=crpi-m4bj6bz4tut6oeyx.cn-hangzhou.personal.cr.aliyuncs.com
 IMAGE="$REGISTRY/lepli/xspawner:$VERSION"
 
-UBUNTU_VERSION=24.04 XSPAWNER_IMAGE="$LOCAL_IMAGE" XSPAWNER_PUSH=false bash deploy/build.sh
+XSPAWNER_IMAGE="$LOCAL_IMAGE" XSPAWNER_PUSH=false bash deploy/build.sh
 ```
 
 ## 2. 登录 ACR

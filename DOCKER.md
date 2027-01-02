@@ -16,7 +16,7 @@
 - **默认根服务应用程序**是内置的 `administrator`（`Administrator` 类，只支持根服务角色），默认实例 ID 为 `admin`。它在同一端口提供管理首页 `/admin` 和子服务代理 `/proxy/<id>/`，启用 TLS 并加载证书和私钥后，由根服务终止 TLS。[HTTP 路由参考](xspawner/docs/PATH.md)
 - **同一镜像可供多个集群使用**。域名或 IP、集群名、根服务实例 ID 和端口在 `docker run` 时通过环境变量传入。
 - 全部用 `docker build` / `docker run` 完成，不使用 Docker Compose。
-- 基础系统默认是 **Ubuntu 20.04 / Python 3.8**，也可构建 **Ubuntu 24.04 / Python 3.12** 镜像。
+- 基础系统默认是 **Ubuntu 24.04 / Python 3.12**，也可构建 **Ubuntu 20.04 / Python 3.8** 镜像。
 - 集群之间通过独立的容器名、数据卷和应用卷隔离。
 
 镜像包含所选的 Ubuntu、对应的系统 Python、systemd、sqlite3 和 curl。
@@ -90,10 +90,10 @@ docker run -d --name xspawner-default-admin \
 
 ### 选择 Ubuntu 版本
 
-`UBUNTU_VERSION` 选择容器的基础系统，支持 `20.04` 和 `24.04`。两个版本都使用 `xspawner:latest` 作为默认标签。要构建并启动 Ubuntu 24.04 镜像，先运行构建脚本，再部署：
+默认构建 Ubuntu 24.04 镜像。需要 Ubuntu 20.04 时，构建时设置 `UBUNTU_VERSION=20.04`。两个版本都使用 `xspawner:latest` 作为默认标签。
 
 ```bash
-UBUNTU_VERSION=24.04 ./deploy/build.sh
+UBUNTU_VERSION=20.04 ./deploy/build.sh
 ./deploy/cluster.sh default 192.168.1.10 8000
 ```
 
@@ -118,9 +118,9 @@ UBUNTU_VERSION=24.04 XSPAWNER_IMAGE=xspawner:ubuntu24.04 ./deploy/build.sh
 
 ```bash
 sudo systemctl restart docker
-docker pull ubuntu:20.04
-# 构建 24.04 镜像时使用
-# docker pull ubuntu:24.04
+docker pull ubuntu:24.04
+# 构建 20.04 镜像时使用
+# docker pull ubuntu:20.04
 ```
 
 基础镜像拉取成功后，接下来构建 `xspawner:latest`。
@@ -387,7 +387,7 @@ XSPAWNER_KEYFILE=/srv/xspawner/tls/privkey.pem \
 | 变量 | 默认值 | 说明 |
 |---|---|---|
 | `XSPAWNER_IMAGE` | 通常为 `xspawner:latest` | 本地镜像名；发布构建默认使用 `xspawner:<发布标签>`。自动拉取时须使用仓库引用 |
-| `UBUNTU_VERSION` | `20.04` | 源码构建选用的 Ubuntu 基础镜像版本，可设为 `24.04` |
+| `UBUNTU_VERSION` | `24.04` | 源码构建选用的 Ubuntu 基础镜像版本，可设为 `20.04` |
 | `XSPAWNER_PULL` | `false` | `true`：本地无镜像时从仓库拉取；`always`：每次部署都拉取 |
 | `XSPAWNER_REPO` | 空 | 镜像仓库地址，供 `push.sh` / `pull.sh` 默认使用 |
 | `XSPAWNER_TAG` | 空 | 可为发布构建指定标签。单独推送时回退到本地镜像标签，拉取时回退到 `latest` |
@@ -497,5 +497,5 @@ curl -sS -X POST -H 'Content-Type: application/json' \
 - **不再挂载 Docker socket**：集群内的子服务也是同一个容器里的 systemd 服务，不再需要 Docker CLI 或 `/var/run/docker.sock`。
 - **仓库凭据**：`push.sh` / `pull.sh` 只从环境变量或密码文件读取凭据，不写命令行；`docker login` 会把凭据以 base64 存进 `~/.docker/config.json`，共用机器上建议配置 credential helper，或用完执行 `docker logout <registry>`。
 - **host 网络**：所有集群共享宿主机网络，root 端口和普通服务端口都必须人工规划，不能冲突。
-- **Python 3.8 已 EOL**：Ubuntu 20.04 镜像固定了 Python 3.8 可用的依赖版本。新部署可选 Ubuntu 24.04 / Python 3.12。
+- **Python 3.8 已停止维护**。选择 Ubuntu 20.04 时，构建流程使用与 Python 3.8 兼容的依赖。
 - **SQLite 单文件**：同一集群共享 `/data/<cluster>.db`；不同集群的数据卷相互隔离。

@@ -3,7 +3,7 @@
 #
 # 用法:
 #   XSPAWNER_IMAGE=xspawner:latest ./deploy/build.sh
-#   UBUNTU_VERSION=24.04 ./deploy/build.sh
+#   UBUNTU_VERSION=20.04 ./deploy/build.sh
 #   bash deploy/build.sh <repo> [tag]
 #
 # 国内网络可选用：
@@ -48,7 +48,7 @@ if [ "${PUSH}" = "true" ]; then
     IMAGE="${XSPAWNER_IMAGE:-xspawner:${TAG}}"
 fi
 
-UBUNTU_VERSION="${UBUNTU_VERSION:-20.04}"
+UBUNTU_VERSION="${UBUNTU_VERSION:-24.04}"
 case "${UBUNTU_VERSION}" in
     20.04|24.04) ;;
     *) echo "Unsupported Ubuntu version: ${UBUNTU_VERSION} (expected 20.04 or 24.04)" >&2; exit 1 ;;

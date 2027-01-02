@@ -4,7 +4,7 @@
 
 ## 1. 构建镜像
 
-获取要部署的源码。示例使用 Ubuntu `24.04`，本地镜像使用项目版本标签。
+获取要部署的源码。镜像使用默认的 Ubuntu `24.04`，并以项目版本作为本地标签。
 
 ```bash
 git clone https://github.com/franksongfeng/xspawner.git "$HOME/xspawner"
@@ -13,7 +13,7 @@ chmod +x deploy/*.sh
 
 VERSION=$(awk -F '"' '/^__version__ = / {print $2}' xspawner/__version__.py)
 LOCAL_IMAGE="xspawner:$VERSION"
-UBUNTU_VERSION=24.04 XSPAWNER_IMAGE="$LOCAL_IMAGE" XSPAWNER_PUSH=false ./deploy/build.sh
+XSPAWNER_IMAGE="$LOCAL_IMAGE" XSPAWNER_PUSH=false ./deploy/build.sh
 ```
 
 构建需要访问 Ubuntu 基础镜像、APT 和 PyPI。如果下载受限，参见[镜像加速与软件源配置](../../DOCKER.md#国内网络--docker-hub-不可达)。

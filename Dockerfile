@@ -2,7 +2,7 @@
 # 各集群复用同一镜像。容器内由 systemd 管理根服务和各级子服务。
 
 # 构建阶段和运行阶段共用基础系统与软件源配置。
-ARG UBUNTU_VERSION=20.04
+ARG UBUNTU_VERSION=24.04
 FROM ubuntu:${UBUNTU_VERSION} AS ubuntu-base
 ARG APT_MIRROR=
 

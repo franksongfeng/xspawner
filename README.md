@@ -23,7 +23,7 @@
 
 Container deployment is the only supported deployment model. Each XSpawner cluster runs in one Docker container, where systemd manages the root service and its child services at every level. All clusters can reuse the same image and receive their cluster ID, host name or IP address, and root port at runtime. The deployment scripts use `docker build` and `docker run`.
 
-The default build uses Ubuntu 20.04 and Python 3.8. Set `UBUNTU_VERSION=24.04` to build with Ubuntu 24.04 and Python 3.12.
+The default build uses Ubuntu 24.04 and Python 3.12. Set `UBUNTU_VERSION=20.04` to build with Ubuntu 20.04 and Python 3.8.
 
 See the [Docker deployment guide](DOCKER.md) and [HTTP route reference](xspawner/docs/PATH.md).
 
