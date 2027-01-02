@@ -1449,6 +1449,10 @@ class Manager(Worker): # NOQA
             and is_valid_service_id(value["id"]) and value["id"] != parent_id
         }
 
+    async def isLeaf(self) -> bool:
+        """Return whether this service has no registered direct children."""
+        return not await self._child_records()
+
     async def getChildConfigs(self) -> dict:
         """Return registered child configurations keyed by service ID."""
         return {child_id: value for child_id, (_, value) in (await self._child_records()).items()}
