@@ -577,6 +577,19 @@ class StartChildTests(AsyncTestCase):
         self.srv.getValues.assert_not_called()
 
     @gen_test
+    async def test_stop_child_rejects_targets_outside_its_registrations(self):
+        self.srv.getValues.return_value = {
+            "other-parent": _make_config(id="other", parent="branch", port=8102)._asdict(),
+        }
+        with mock.patch.object(xs, "get_service_status") as status, \
+                mock.patch.object(xs, "close_service") as close:
+            for child_id in ("other", "unknown"):
+                with self.subTest(child_id=child_id):
+                    self.assertFalse(await self.srv._stop_child(None, {"id": child_id}))
+        status.assert_not_called()
+        close.assert_not_called()
+
+    @gen_test
     async def test_stop_child_deletes_uuid_key(self):
         value = _make_config(id="child", port=8102, parent="admin")._asdict()
         key = "805daa86-9e37-4cb9-8280-684a00cc1c13"

@@ -1877,27 +1877,28 @@ class Manager(Worker): # NOQA
             return False
 
         record = (await self._child_records()).get(child_id)
+        if record is None:
+            self.eLog(f"Failed to stop child, service {child_id!r} is not registered")
+            return False
 
-        if record:
-            key, value = record
-            # close sub systemd service
-            child_addr = self.getLocalAddr(value.get("port"))
-            try:
-                grand_children = await self.postJson(f"{child_addr}/get_children", {})
-            except Exception as e:
-                # 子服务已停止/不可达：跳过孙服务处理，继续停服和清理
-                self.wLog(f"get_children from {child_addr} failed: {e}")
-                grand_children = None
-            if grand_children:
-                for grand_child in grand_children:
-                    res = await self.postJson(f"{child_addr}/stop_child", {"id":grand_child})
-                    if res:
-                        self.iLog("Successful stop child {}".format(grand_child))
-                    else:
-                        self.eLog("Failed to stop child {}".format(grand_child))
-                        return False
-                    await tornado.gen.sleep(0.2)
-                await tornado.gen.sleep(0.5)
+        key, value = record
+        child_addr = self.getLocalAddr(value.get("port"))
+        try:
+            grand_children = await self.postJson(f"{child_addr}/get_children", {})
+        except Exception as e:
+            # 子服务已停止/不可达：跳过孙服务处理，继续停服和清理
+            self.wLog(f"get_children from {child_addr} failed: {e}")
+            grand_children = None
+        if grand_children:
+            for grand_child in grand_children:
+                res = await self.postJson(f"{child_addr}/stop_child", {"id":grand_child})
+                if res:
+                    self.iLog("Successful stop child {}".format(grand_child))
+                else:
+                    self.eLog("Failed to stop child {}".format(grand_child))
+                    return False
+                await tornado.gen.sleep(0.2)
+            await tornado.gen.sleep(0.5)
 
         sts = get_service_status(child_id)
         pid = _service_pid(sts)
@@ -1905,11 +1906,10 @@ class Manager(Worker): # NOQA
 
         # close systemed service
         if close_service(child_id):
-            if record:
-                if await self.delValue(key):
-                    self.iLog(f"successfully rm value {child_id}")
-                else:
-                    self.eLog(f"failed to rm value {child_id}!")
+            if await self.delValue(key):
+                self.iLog(f"successfully rm value {child_id}")
+            else:
+                self.eLog(f"failed to rm value {child_id}!")
             rt = {"id": child_id, "pid": pid}
             self.iLog("{}::_stop_child END {}".format(self.__class__.__name__, rt))
             return rt
